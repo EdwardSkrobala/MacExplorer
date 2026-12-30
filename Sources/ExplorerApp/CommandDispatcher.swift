@@ -7,6 +7,8 @@ import ExplorerCore
     var handlers: [Command: () -> Void] = [:]
     /// Whether a command makes sense right now; if not, its key is left to the responder chain.
     var isAvailable: (Command) -> Bool = { _ in true }
+    /// Whether a chord that could be typing, such as ⌥D, runs its command even in a text input.
+    var worksWhileTyping: (Command) -> Bool = { _ in false }
 
     init(bindings: KeyBindings) {
         self.bindings = bindings
@@ -14,13 +16,14 @@ import ExplorerCore
 
     /// True if the event ran a command and must go no further.
     func handle(_ event: NSEvent, firstResponderIsTextInput: Bool) -> Bool {
-        guard let chord = KeyChord(event: event) else { return false }
+        guard let chord = KeyChord(event: event), let command = bindings.command(for: chord),
+              let handler = handlers[command], isAvailable(command)
+        else { return false }
         // Other keys belong to the text being edited.
-        if firstResponderIsTextInput, !chord.modifiers.contains(.command), !Self.functionKeys.contains(chord.key) {
+        if firstResponderIsTextInput, !chord.modifiers.contains(.command), !Self.functionKeys.contains(chord.key),
+           !worksWhileTyping(command) {
             return false
         }
-        guard let command = bindings.command(for: chord), let handler = handlers[command], isAvailable(command)
-        else { return false }
         // Holding Return must not open one folder after another.
         if command == .openSelection, event.isARepeat { return true }
         handler()
@@ -31,8 +34,8 @@ import ExplorerCore
 }
 
 extension KeyChord {
-    /// Keys identified by virtual key code rather than by the character they type: named keys,
-    /// and letters and brackets (as on a US keyboard), so that shortcuts work in any layout.
+    /// Keys by virtual key code: named keys, and letters and brackets as on a US keyboard, for
+    /// layouts that type something else there.
     private static let keysByCode: [UInt16: String] = [
         0: "a", 1: "s", 2: "d", 3: "f", 4: "h", 5: "g", 6: "z", 7: "x", 8: "c", 9: "v", 11: "b",
         12: "q", 13: "w", 14: "e", 15: "r", 16: "y", 17: "t", 31: "o", 32: "u", 34: "i", 35: "p",
@@ -50,7 +53,8 @@ extension KeyChord {
         for (flag, modifier) in flags where event.modifierFlags.contains(flag) {
             modifiers.insert(modifier)
         }
-        guard let key = Self.keysByCode[event.keyCode] ?? event.charactersIgnoringModifiers, !key.isEmpty
+        let characters = event.charactersIgnoringModifiers
+        guard let key = Self.layoutKey(characters) ?? Self.keysByCode[event.keyCode] ?? characters, !key.isEmpty
         else { return nil }
         self.init(key: key, modifiers: modifiers)
     }

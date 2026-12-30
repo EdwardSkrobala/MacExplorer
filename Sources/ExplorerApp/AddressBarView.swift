@@ -26,6 +26,8 @@ final class AddressBarView: NSView, NSTextFieldDelegate {
     private var crumbs: [(name: BreadcrumbSegmentButton, chevron: BreadcrumbSegmentButton)] = []
     /// Bumped by every submitted path and on leaving edit mode, so a late answer is dropped.
     private var attempt = 0
+    /// Bumped by every menu asked for, so that only the latest one opens.
+    private var menuRequest = 0
 
     private static let chevronWidth: CGFloat = 18
     private static let overflowWidth: CGFloat = 24
@@ -250,6 +252,7 @@ final class AddressBarView: NSView, NSTextFieldDelegate {
 
     /// The segments that did not fit, nearest first.
     @objc private func showCollapsed() {
+        menuRequest += 1
         let hidden = crumbs.indices.prefix { crumbs[$0].name.isHidden }
         let folders = hidden.reversed().map { (segments[$0].title, segments[$0].url) }
         popUp(folders, emptyTitle: "", below: overflow)
@@ -259,14 +262,17 @@ final class AddressBarView: NSView, NSTextFieldDelegate {
         guard segments.indices.contains(button.tag) else { return }
         let url = segments[button.tag].url
         let showHidden = showsHidden()
+        menuRequest += 1
+        let request = menuRequest
         Task {
             let folders = await Self.subfolders(of: url, showHidden: showHidden)
-            // The breadcrumbs may have been replaced while the folder was being listed.
-            guard button.superview === self, !button.isHidden else { return }
             // A menu tracks in a nested run loop, which must not sit inside a main actor job.
             RunLoop.main.perform { [weak self] in
                 MainActor.assumeIsolated {
-                    self?.popUp(folders.map { ($0.name, $0.url) }, emptyTitle: "No folders", below: button)
+                    // Another menu may have been asked for, or the breadcrumbs replaced or hidden.
+                    guard let self, request == self.menuRequest, button.superview === self, !button.isHidden
+                    else { return }
+                    self.popUp(folders.map { ($0.name, $0.url) }, emptyTitle: "No folders", below: button)
                 }
             }
             // Queuing the block does not wake an idle run loop.
@@ -306,7 +312,7 @@ final class AddressBarView: NSView, NSTextFieldDelegate {
     }
 
     @concurrent private static func subfolders(of folder: URL, showHidden: Bool) async -> [FileItem] {
-        let items = (try? DirectoryLister.list(folder, showHidden: showHidden)) ?? []
+        let items = (try? DirectoryLister.listNames(folder, showHidden: showHidden)) ?? []
         return items.filter(\.isDirectory)
             .sorted(by: FileSortDescriptor(key: .name, ascending: true, foldersFirst: true))
     }

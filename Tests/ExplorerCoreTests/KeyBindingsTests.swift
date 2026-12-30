@@ -101,3 +101,17 @@ private let specDefaults: [(KeyChord, Command)] = [
         #expect(Set(chords.keys) == Set(Command.allCases.map(\.rawValue)))
     }
 }
+
+@Test func layoutKeyFollowsLettersAndBrackets() {
+    #expect(KeyChord.layoutKey("l") == "l")
+    #expect(KeyChord.layoutKey("D") == "d")
+    #expect(KeyChord.layoutKey("[") == "[")
+    #expect(KeyChord.layoutKey("]") == "]")
+}
+
+@Test func layoutKeyLeavesOtherCharactersToTheKeyCode() {
+    for characters in ["∂", "д", "é", "1", "\r", "\u{F700}", "{", "", "ab"] {
+        #expect(KeyChord.layoutKey(characters) == nil, "\(characters)")
+    }
+    #expect(KeyChord.layoutKey(nil) == nil)
+}

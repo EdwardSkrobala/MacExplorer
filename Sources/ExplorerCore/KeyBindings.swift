@@ -26,6 +26,15 @@ public struct KeyChord: Sendable, Codable, Hashable {
         self.modifiers = modifiers
     }
 
+    /// The key named by the character a press types, when that is an ASCII letter or bracket, so
+    /// that shortcuts follow the user's layout. Nil otherwise; the key's position then decides.
+    public static func layoutKey(_ characters: String?) -> String? {
+        guard let characters, characters.count == 1, let character = characters.first,
+              character.isASCII, character.isLetter || character == "[" || character == "]"
+        else { return nil }
+        return characters.lowercased()
+    }
+
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         self.init(

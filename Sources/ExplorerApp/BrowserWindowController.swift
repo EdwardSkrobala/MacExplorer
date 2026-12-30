@@ -84,6 +84,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         dispatcher.isAvailable = { [weak self] command in
             command != .openSelection || self?.fileTable.isFocused == true
         }
+        dispatcher.worksWhileTyping = { [weak self] command in
+            command == .editAddress && self?.addressBar.isEditing == false
+        }
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             // Not ours if it goes to another window, or to a sheet on this one.
             guard let self, let window, event.window === window else { return event }
