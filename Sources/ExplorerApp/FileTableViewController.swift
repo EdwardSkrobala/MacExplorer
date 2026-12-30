@@ -27,9 +27,6 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
     /// What the table shows; `state` may be ahead of it until `update()`.
     private var items: [FileItem] = []
     private var folder: URL?
-    /// True until the user picks a row, so the default selection can follow a re-sort.
-    private var selectionIsDefault = true
-    private var isUpdating = false
 
     init(state: BrowserState) {
         self.state = state
@@ -110,35 +107,45 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
         items = state.items
         folder = listed
 
-        isUpdating = true
-        defer { isUpdating = false }
-
         if !isNewFolder, oldURLs == items.map(\.url) {
             // Same rows in the same order, as when the metadata arrives: redraw in place.
             table.reloadData(
                 forRowIndexes: IndexSet(items.indices),
                 columnIndexes: IndexSet(table.tableColumns.indices)
             )
-        } else {
+        } else if isNewFolder {
             table.reloadData()
-            if isNewFolder { selectionIsDefault = true }
-            if selectionIsDefault {
-                selectDefaultRow()
-            } else {
-                let rows = items.indices.filter { selected.contains(items[$0].url) }
-                table.selectRowIndexes(IndexSet(rows), byExtendingSelection: false)
-            }
+            selectDefaultRow()
+        } else {
+            let origin = scroll.contentView.bounds.origin
+            table.reloadData()
+            let rows = items.indices.filter { selected.contains(items[$0].url) }
+            table.selectRowIndexes(IndexSet(rows), byExtendingSelection: false)
+            scroll.contentView.scroll(to: origin)
+            scroll.reflectScrolledClipView(scroll.contentView)
         }
 
         showError(state.listingError)
-        if isNewFolder { view.window?.makeFirstResponder(table) }
+        moveFocus(isNewFolder: isNewFolder)
+    }
+
+    /// Focus goes to a newly listed table, and never stays on a hidden one.
+    private func moveFocus(isNewFolder: Bool) {
+        guard let window = view.window else { return }
+        if state.listingError != nil {
+            if isNewFolder || window.firstResponder === table { window.makeFirstResponder(nil) }
+        } else if isNewFolder || window.firstResponder === window {
+            window.makeFirstResponder(table)
+        }
     }
 
     /// The folder we came from if it is here, else the first row.
     private func selectDefaultRow() {
         guard !items.isEmpty else { return }
-        let previous = state.cameFrom?.standardizedFileURL.path
-        let row = items.firstIndex { $0.url.standardizedFileURL.path == previous } ?? 0
+        var row = 0
+        if let previous = state.cameFrom?.standardizedFileURL.path {
+            row = items.firstIndex { $0.url.path == previous } ?? 0
+        }
         table.selectRowIndexes([row], byExtendingSelection: false)
         table.scrollRowToVisible(row)
     }
@@ -205,9 +212,5 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
 
     func tableView(_ tableView: NSTableView, typeSelectStringFor tableColumn: NSTableColumn?, row: Int) -> String? {
         tableColumn?.identifier.rawValue == SortKey.name.rawValue ? items[row].name : nil
-    }
-
-    func tableViewSelectionDidChange(_ notification: Notification) {
-        if !isUpdating { selectionIsDefault = false }
     }
 }

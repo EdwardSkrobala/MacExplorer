@@ -10,9 +10,10 @@ final class BrowserWindowController: NSWindowController {
     private let addressBar = NSTextField(labelWithString: "")
     private let state: BrowserState
     private let fileTable: FileTableViewController
+    private var isShowingAlert = false
 
-    init(start: URL) {
-        state = BrowserState(start: start)
+    init(start: URL, persists: Bool) {
+        state = BrowserState(start: start, persists: persists)
         fileTable = FileTableViewController(state: state)
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1000, height: 650),
@@ -32,12 +33,22 @@ final class BrowserWindowController: NSWindowController {
             self?.showLocation()
             self?.fileTable.update()
         }
+        state.onBrokenLink = { [weak self] in self?.showBrokenLinkAlert() }
         state.reload()
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) is not supported")
+    }
+
+    /// One alert, however many broken links were opened at once.
+    private func showBrokenLinkAlert() {
+        guard !isShowingAlert, let window else { return }
+        isShowingAlert = true
+        let alert = NSAlert()
+        alert.messageText = "The item can't be opened because the original can't be found."
+        alert.beginSheetModal(for: window) { [weak self] _ in self?.isShowingAlert = false }
     }
 
     private func showLocation() {

@@ -11,7 +11,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = makeMainMenu()
 
-        let browser = BrowserWindowController(start: options.openPath ?? .homeDirectory)
+        let browser = BrowserWindowController(
+            start: options.openPath ?? .homeDirectory, persists: !options.uiTest
+        )
         if let window = browser.window {
             if options.uiTest {
                 window.isRestorable = false

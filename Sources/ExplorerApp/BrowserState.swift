@@ -14,30 +14,36 @@ import ExplorerCore
     var sort: FileSortDescriptor {
         didSet {
             guard sort != oldValue else { return }
-            UserDefaults.standard.set(try? JSONEncoder().encode(sort), forKey: "sort")
-            items = items.sorted(by: sort)
-            onChange?()
+            if persists { UserDefaults.standard.set(try? JSONEncoder().encode(sort), forKey: "sort") }
+            resort()
         }
     }
 
     var showHidden: Bool {
         didSet {
             guard showHidden != oldValue else { return }
-            UserDefaults.standard.set(showHidden, forKey: "showHidden")
+            if persists { UserDefaults.standard.set(showHidden, forKey: "showHidden") }
             reload()
         }
     }
 
     var onChange: (() -> Void)?
+    /// The user tried to open a symlink whose target is gone. The window that owns us says so.
+    var onBrokenLink: (() -> Void)?
 
+    /// False in UI tests, which must not depend on or change the user's settings.
+    private let persists: Bool
     /// Bumped by every load, so a slow one cannot overwrite a newer one.
     private var generation = 0
+    /// Bumped whenever `items` is replaced, so a slow re-sort cannot bring back old ones.
+    private var revision = 0
 
-    init(start: URL) {
+    init(start: URL, persists: Bool) {
         history = NavigationHistory(start: start)
-        let saved = UserDefaults.standard.data(forKey: "sort")
+        self.persists = persists
+        let saved = persists ? UserDefaults.standard.data(forKey: "sort") : nil
         sort = saved.flatMap { try? JSONDecoder().decode(FileSortDescriptor.self, from: $0) } ?? .default
-        showHidden = UserDefaults.standard.bool(forKey: "showHidden")
+        showHidden = persists && UserDefaults.standard.bool(forKey: "showHidden")
     }
 
     func navigate(to url: URL) { move { $0.visit(url) } }
@@ -45,36 +51,30 @@ import ExplorerCore
     func goForward() { move { _ = $0.goForward() } }
     func goUp() { move { _ = $0.goUp() } }
 
-    /// Lists the current folder off the main thread in two passes: names first, so the folder
-    /// paints quickly, then the same entries with their metadata.
+    /// Lists the current folder off the main thread in two concurrent passes: names, so the folder
+    /// paints quickly, and the same entries with their metadata. They are applied in that order.
     func reload() {
         generation += 1
         let generation = generation
         let folder = history.current
         let showHidden = showHidden
+        let sort = sort
         // A folder already on screen keeps its metadata until the new listing is complete.
-        let passes = folder == listedFolder ? [true] : [false, true]
+        let namesFirst = folder != listedFolder
 
         Task {
-            for detailed in passes {
-                let sort = sort
-                let result = await Self.list(folder, showHidden: showHidden, sort: sort, detailed: detailed)
-                guard generation == self.generation else { return }
-                apply(result, of: folder, sortedBy: sort)
-                if case .failure = result { return }
+            async let full = Self.list(folder, showHidden: showHidden, sort: sort, detailed: true)
+            if namesFirst {
+                async let names = Self.list(folder, showHidden: showHidden, sort: sort, detailed: false)
+                guard await apply(await names, of: folder, sortedBy: sort, generation: generation) else { return }
             }
+            _ = await apply(await full, of: folder, sortedBy: sort, generation: generation)
         }
     }
 
     func open(_ item: FileItem) {
         if item.isBrokenSymlink {
-            let alert = NSAlert()
-            alert.messageText = "The item can't be opened because the original can't be found."
-            if let window = NSApp.keyWindow {
-                alert.beginSheetModal(for: window)
-            } else {
-                alert.runModal()
-            }
+            onBrokenLink?()
         } else if item.isDirectory {
             navigate(to: item.url)
         } else {
@@ -91,17 +91,45 @@ import ExplorerCore
         reload()
     }
 
-    private func apply(_ result: Result<[FileItem], ListingError>, of folder: URL, sortedBy used: FileSortDescriptor) {
-        listedFolder = folder
+    /// Publishes a listing unless a newer load has started. False if there is nothing more to do.
+    private func apply(
+        _ result: Result<[FileItem], ListingError>, of folder: URL,
+        sortedBy used: FileSortDescriptor, generation: Int
+    ) async -> Bool {
+        var listed: [FileItem] = []
+        var error: ListingError?
         switch result {
-        case .success(let listed):
-            items = used == sort ? listed : listed.sorted(by: sort)
-            listingError = nil
-        case .failure(let error):
-            items = []
-            listingError = error
+        case .success(let success): listed = success
+        case .failure(let failure): error = failure
         }
+        // The sort may have changed while we were away.
+        var used = used
+        while used != sort {
+            used = sort
+            listed = await Self.sorted(listed, by: used)
+        }
+        guard generation == self.generation else { return false }
+        listedFolder = folder
+        items = listed
+        listingError = error
+        revision += 1
         onChange?()
+        return error == nil
+    }
+
+    private func resort() {
+        let (generation, revision, sort, items) = (generation, revision, sort, items)
+        Task {
+            let sorted = await Self.sorted(items, by: sort)
+            guard generation == self.generation, revision == self.revision, sort == self.sort else { return }
+            self.items = sorted
+            self.revision += 1
+            onChange?()
+        }
+    }
+
+    @concurrent private static func sorted(_ items: [FileItem], by sort: FileSortDescriptor) async -> [FileItem] {
+        items.sorted(by: sort)
     }
 
     @concurrent private static func list(
