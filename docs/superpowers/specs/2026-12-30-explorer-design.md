@@ -26,6 +26,10 @@ Own name and icon (working name "Explorer" is internal only); no Microsoft logos
 14. Live updates: current folder watched with FSEvents; table updates incrementally preserving selection and scroll.
 15. **Configurable key bindings** in Settings (command list → click → press key), with conflict detection and "Reset to defaults".
 16. Launch at login (optional), global hotkey to bring app forward (default ⌥⌘E, configurable), Services menu item "Reveal in Explorer".
+17. **Compress / Extract** (added 2026-12-30, user request). Formats: **zip and 7z**, both directions, using the system `bsdtar` (libarchive 3.7, verified on this Mac to create and extract 7z) and `ditto` for Finder-identical zips — no bundled tools. Context menu "Compress ▸ Zip / 7z": one item → `Name.zip|.7z`, several → `Archive.zip|.7z` (unique-suffixed), next to the originals. "Extract" on `.zip`/`.7z`: into a folder named after the archive next to it (single top-level folder in archive → extract as-is, no double nesting). Background with progress panel + Cancel (partial output removed on cancel); result undoable (moves created archive/folder to Trash). Password-protected / unsupported-method archives → clear error. Archive browsing stays a non-goal.
+18. **Open in New Window** (added 2026-12-30): context-menu item on folders; ⌥+double-click / ⌥Enter opens the folder in a new window.
+19. **Open Terminal Here** (added 2026-12-30): context-menu item and address-bar context menu; opens a terminal at the selected folder (or the current folder if nothing/a file is selected). Settings: terminal app picker (Terminal, iTerm2, Ghostty, Warp, or any chosen app), default Apple Terminal. Bindable command (default unbound until user picks a key).
+20. **Calculate Hash** (added 2026-12-30): context-menu item and a Get Info section for selected file(s). Algorithms: **SHA-256 (default, shown first)**, plus MD5, SHA-1, SHA-512 on demand — Apple CryptoKit (`Insecure.MD5`, `Insecure.SHA1`, `SHA256`, `SHA512`), streamed in chunks off-main with progress + Cancel for large files. Result panel: per-algorithm lowercase hex with Copy button; Verify field — paste a hash, shows match/mismatch against computed values (case-insensitive, whitespace-trimmed). Folders: not hashed (item disabled).
 
 ### Default key bindings (Windows-style)
 
@@ -123,9 +127,9 @@ Definition of done per feature: unit tests (core) + a ui-check scenario (UI) + b
 
 1. Skeleton: package, window, table listing a folder, navigation (back/forward/up, breadcrumb, editable path), harness scripts working.
 2. Sidebar (hideable) + status bar + hidden files + sorting/columns + folder watching.
-3. File operations engine + undo + conflicts + progress; trash/delete with ⌫ binding; rename; new folder.
-4. Clipboard copy/cut/paste, drag & drop (internal + external), spring-loading.
-5. Tabs, multiple windows, Quick Look, Get Info, search.
+3. File operations engine + undo + conflicts + progress; trash/delete with ⌫ binding; rename; new folder; Compress/Extract zip+7z (goal 17).
+4. Clipboard copy/cut/paste, drag & drop (internal + external), spring-loading; context menu incl. Open Terminal Here (goal 19).
+5. Tabs, multiple windows incl. Open in New Window (goal 18), Quick Look, Get Info incl. Calculate Hash (goal 20), search.
 6. Settings (key bindings), global hotkey, launch at login, Services item; performance pass.
 
 ## 10. Decisions settled after builder check (orchestrator's calls — user may override)

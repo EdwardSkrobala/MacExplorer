@@ -1,0 +1,49 @@
+import Foundation
+
+public enum SortKey: String, Sendable, Codable, CaseIterable {
+    case name, dateModified, kind, size
+}
+
+public struct FileSortDescriptor: Sendable, Codable, Equatable {
+    public var key: SortKey
+    public var ascending: Bool
+    public var foldersFirst: Bool
+
+    public init(key: SortKey, ascending: Bool, foldersFirst: Bool) {
+        self.key = key
+        self.ascending = ascending
+        self.foldersFirst = foldersFirst
+    }
+
+    public static let `default` = FileSortDescriptor(key: .name, ascending: true, foldersFirst: true)
+}
+
+extension Array where Element == FileItem {
+    public func sorted(by d: FileSortDescriptor) -> [FileItem] {
+        sorted { a, b in
+            // Folders stay on top in both directions.
+            if d.foldersFirst, a.isDirectory != b.isDirectory { return a.isDirectory }
+
+            // Like Finder, a missing size or date sorts last in both directions.
+            if d.key == .dateModified, (a.dateModified == nil) != (b.dateModified == nil) { return b.dateModified == nil }
+            if d.key == .size, (a.size == nil) != (b.size == nil) { return b.size == nil }
+
+            var order: ComparisonResult = switch d.key {
+            case .name: .orderedSame
+            case .dateModified: compareValues(a.dateModified, b.dateModified)
+            case .kind: a.kind.localizedStandardCompare(b.kind)
+            case .size: compareValues(a.size, b.size)
+            }
+            if order == .orderedSame { order = a.name.localizedStandardCompare(b.name) }
+            // Display names can collide (hidden extensions); keep the order stable across listings.
+            if order == .orderedSame { order = a.url.path.compare(b.url.path) }
+            return order == (d.ascending ? .orderedAscending : .orderedDescending)
+        }
+    }
+}
+
+/// `.orderedSame` if either is nil; one-sided nils are handled before direction applies.
+private func compareValues<T: Comparable>(_ a: T?, _ b: T?) -> ComparisonResult {
+    guard let a, let b else { return .orderedSame }
+    return a < b ? .orderedAscending : a > b ? .orderedDescending : .orderedSame
+}

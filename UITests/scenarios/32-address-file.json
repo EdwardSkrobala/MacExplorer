@@ -1,0 +1,19 @@
+{
+  "name": "address-file",
+  "open": "$FIXTURES/Alpha",
+  "steps": [
+    {"waitFor": "fileTable"},
+    {"key": "l", "mods": ["command"]},
+    {"type": "$FIXTURES/file2.txt"},
+    {"key": "return"},
+    {"assertValue": {"id": "addressBar", "equals": "$FIXTURES"}},
+    {"assertSelectedName": {"id": "fileTable", "equals": "file2.txt"}},
+    {"assertFocused": "fileTable"},
+    {"key": "l", "mods": ["command"]},
+    {"type": "file10.txt"},
+    {"key": "return"},
+    {"assertSelectedName": {"id": "fileTable", "equals": "file10.txt"}},
+    {"assertValue": {"id": "addressBar", "equals": "$FIXTURES"}},
+    {"screenshot": "address"}
+  ]
+}

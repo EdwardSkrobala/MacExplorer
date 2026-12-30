@@ -1,0 +1,9 @@
+{
+  "name": "table-locked",
+  "open": "$FIXTURES/Locked",
+  "steps": [
+    {"waitFor": "listingMessage"},
+    {"assertValue": {"id": "listingMessage", "equals": "You don't have permission to view this folder."}},
+    {"screenshot": "table-locked"}
+  ]
+}

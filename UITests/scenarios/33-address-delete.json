@@ -1,0 +1,18 @@
+{
+  "name": "address-delete",
+  "open": "$FIXTURES/Alpha",
+  "steps": [
+    {"waitFor": "fileTable"},
+    {"key": "l", "mods": ["command"]},
+    {"type": "abc"},
+    {"assertValue": {"id": "addressField", "equals": "abc"}},
+    {"key": "delete"},
+    {"assertValue": {"id": "addressField", "equals": "ab"}},
+    {"assertValue": {"id": "addressBar", "equals": "$FIXTURES/Alpha"}},
+    {"key": "up", "mods": ["command"]},
+    {"type": "x"},
+    {"assertValue": {"id": "addressField", "equals": "xab"}},
+    {"assertValue": {"id": "addressBar", "equals": "$FIXTURES/Alpha"}},
+    {"screenshot": "address-edit"}
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "name": "nav",
+  "open": "$FIXTURES/Alpha/Nested",
+  "steps": [
+    {"waitFor": "fileTable"},
+    {"assertFocused": "fileTable"},
+    {"key": "up", "mods": ["option"]},
+    {"assertValue": {"id": "addressBar", "equals": "$FIXTURES/Alpha"}},
+    {"assertSelectedName": {"id": "fileTable", "equals": "Nested"}},
+    {"click": "navBack"},
+    {"assertValue": {"id": "addressBar", "equals": "$FIXTURES/Alpha/Nested"}},
+    {"click": "navForward"},
+    {"assertValue": {"id": "addressBar", "equals": "$FIXTURES/Alpha"}},
+    {"key": "delete"},
+    {"assertValue": {"id": "addressBar", "equals": "$FIXTURES/Alpha"}},
+    {"key": "[", "mods": ["command"]},
+    {"assertValue": {"id": "addressBar", "equals": "$FIXTURES/Alpha/Nested"}},
+    {"screenshot": "nav"}
+  ]
+}

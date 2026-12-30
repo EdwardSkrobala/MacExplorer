@@ -1,0 +1,182 @@
+import AppKit
+import ExplorerCore
+import os
+
+/// Per-window model: where we are and what is listed there. Views follow through `onChange`.
+@MainActor final class BrowserState {
+    private(set) var history: NavigationHistory
+    private(set) var items: [FileItem] = []
+    private(set) var listingError: ListingError?
+    /// The folder `items` and `listingError` belong to. Lags `history.current` while it loads.
+    private(set) var listedFolder: URL?
+    /// What to select in a newly listed folder if it is there: the folder just left, or the
+    /// file asked for.
+    private(set) var selectionHint: URL?
+
+    var sort: FileSortDescriptor {
+        didSet {
+            guard sort != oldValue else { return }
+            if persists { UserDefaults.standard.set(try? JSONEncoder().encode(sort), forKey: "sort") }
+            resort()
+        }
+    }
+
+    var showHidden: Bool {
+        didSet {
+            guard showHidden != oldValue else { return }
+            if persists { UserDefaults.standard.set(showHidden, forKey: "showHidden") }
+            reload()
+        }
+    }
+
+    var onChange: (() -> Void)?
+    /// A load's listing has just been published; `detailed` if it is the one with metadata.
+    var onListed: ((_ detailed: Bool) -> Void)?
+    /// A file to select in the folder that is already listed.
+    var onReveal: ((URL) -> Void)?
+    /// The user tried to open a symlink whose target is gone. The window that owns us says so.
+    var onBrokenLink: (() -> Void)?
+
+    private static let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "Explorer", category: "browser")
+
+    /// The running load's two listing passes, cancelled when another load supersedes them.
+    private var listings: [Task<Result<[FileItem], ListingError>, Never>] = []
+
+    /// False in UI tests, which must not depend on or change the user's settings.
+    private let persists: Bool
+    /// Bumped by every load, so a slow one cannot overwrite a newer one.
+    private var generation = 0
+    /// Bumped whenever `items` is replaced, so a slow re-sort cannot bring back old ones.
+    private(set) var revision = 0
+
+    init(start: URL, persists: Bool) {
+        history = NavigationHistory(start: start)
+        self.persists = persists
+        let saved = persists ? UserDefaults.standard.data(forKey: "sort") : nil
+        sort = saved.flatMap { try? JSONDecoder().decode(FileSortDescriptor.self, from: $0) } ?? .default
+        showHidden = persists && UserDefaults.standard.bool(forKey: "showHidden")
+    }
+
+    func navigate(to url: URL) { move { $0.visit(url) } }
+    func goBack() { move { _ = $0.goBack() } }
+    func goForward() { move { _ = $0.goForward() } }
+    func goUp() { move { _ = $0.goUp() } }
+
+    /// Shows the folder containing `file`, with the file selected.
+    func reveal(_ file: URL) {
+        navigate(to: file.deletingLastPathComponent())
+        selectionHint = file
+        // Otherwise the listing is still to come, and selects it then.
+        if listedFolder == history.current { onReveal?(file) }
+    }
+
+    /// Lists the current folder off the main thread in two concurrent passes: names, so the folder
+    /// paints quickly, and the same entries with their metadata. They are applied in that order.
+    func reload() {
+        listings.forEach { $0.cancel() }
+        generation += 1
+        let generation = generation
+        let folder = history.current
+        let showHidden = showHidden
+        let sort = sort
+        // A folder already on screen keeps its metadata until the new listing is complete.
+        let namesFirst = folder != listedFolder
+
+        // Detached, so the listing starts even while the main thread is busy, as during launch.
+        let names = namesFirst ? Task.detached(priority: .userInitiated) {
+            await Self.list(folder, showHidden: showHidden, sort: sort, detailed: false)
+        } : nil
+        let full = Task.detached(priority: .userInitiated) {
+            await Self.list(folder, showHidden: showHidden, sort: sort, detailed: true)
+        }
+
+        listings = [names, full].compactMap { $0 }
+
+        Task {
+            // A finished task holds on to its result, so let go of the handles.
+            defer { if generation == self.generation { listings = [] } }
+            if let names {
+                guard await apply(await names.value, of: folder, sortedBy: sort, generation: generation) else { return }
+                onListed?(false)
+            }
+            guard await apply(await full.value, of: folder, sortedBy: sort, generation: generation) else { return }
+            onListed?(true)
+        }
+    }
+
+    func open(_ item: FileItem) {
+        if item.isBrokenSymlink {
+            onBrokenLink?()
+        } else if item.isDirectory {
+            navigate(to: item.url)
+        } else if !NSWorkspace.shared.open(item.url) {
+            Self.log.error("could not open \(item.url.path, privacy: .private)")
+        }
+    }
+
+    private func move(_ change: (inout NavigationHistory) -> Void) {
+        let previous = history.current
+        change(&history)
+        guard history.current != previous else { return }
+        selectionHint = previous
+        onChange?()
+        reload()
+    }
+
+    /// Publishes a listing unless a newer load has started. False if there is nothing more to do.
+    private func apply(
+        _ result: Result<[FileItem], ListingError>, of folder: URL,
+        sortedBy used: FileSortDescriptor, generation: Int
+    ) async -> Bool {
+        var listed: [FileItem] = []
+        var error: ListingError?
+        switch result {
+        case .success(let success): listed = success
+        case .failure(let failure): error = failure
+        }
+        // The sort may have changed while we were away.
+        var used = used
+        while used != sort {
+            used = sort
+            listed = await Self.sorted(listed, by: used)
+        }
+        guard generation == self.generation else { return false }
+        listedFolder = folder
+        items = listed
+        listingError = error
+        revision += 1
+        onChange?()
+        return error == nil
+    }
+
+    private func resort() {
+        let (generation, revision, sort, items) = (generation, revision, sort, items)
+        Task {
+            let sorted = await Self.sorted(items, by: sort)
+            guard generation == self.generation, revision == self.revision, sort == self.sort else { return }
+            self.items = sorted
+            self.revision += 1
+            onChange?()
+        }
+    }
+
+    @concurrent private static func sorted(_ items: [FileItem], by sort: FileSortDescriptor) async -> [FileItem] {
+        items.sorted(by: sort)
+    }
+
+    @concurrent private static func list(
+        _ folder: URL, showHidden: Bool, sort: FileSortDescriptor, detailed: Bool
+    ) async -> Result<[FileItem], ListingError> {
+        do throws(ListingError) {
+            // A superseded load's result is thrown away, so stop as soon as it shows.
+            guard !Task.isCancelled else { throw .cancelled }
+            let items = detailed
+                ? try DirectoryLister.list(folder, showHidden: showHidden)
+                : try DirectoryLister.listNames(folder, showHidden: showHidden)
+            guard !Task.isCancelled else { throw .cancelled }
+            return .success(items.sorted(by: sort))
+        } catch {
+            return .failure(error)
+        }
+    }
+}

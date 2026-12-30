@@ -1,0 +1,13 @@
+{
+  "name": "table-package",
+  "open": "$FIXTURES",
+  "steps": [
+    {"waitFor": "fileTable"},
+    {"assertRowCount": {"id": "fileTable", "equals": 9}},
+    {"type": "Pkg"},
+    {"assertSelectedName": {"id": "fileTable", "contains": "Pkg"}},
+    {"key": "return"},
+    {"sleepMs": 500},
+    {"assertValue": {"id": "addressBar", "equals": "$FIXTURES"}}
+  ]
+}

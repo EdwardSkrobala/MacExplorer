@@ -19,3 +19,7 @@
 - One agent per independent task; run independent agents in parallel in one message. Don't spawn agents for lookups doable in 1–3 tool calls.
 - Read files by range (offset/limit, grep) rather than whole when only part is needed. Don't re-read files just edited.
 - Don't re-derive decisions already recorded in `docs/` specs/plans; reference them.
+
+## Toolchain notes
+
+- Command Line Tools only (no Xcode). Always run tests via `make test` — it adds the -F/rpath flags Swift Testing needs; plain `swift test` fails.

@@ -1,0 +1,17 @@
+{
+  "name": "address-invalid",
+  "open": "$FIXTURES",
+  "steps": [
+    {"waitFor": "fileTable"},
+    {"key": "l", "mods": ["command"]},
+    {"type": "/nope/x"},
+    {"key": "return"},
+    {"sleepMs": 500},
+    {"assertFocused": "addressField"},
+    {"assertValue": {"id": "addressField", "equals": "/nope/x"}},
+    {"assertValue": {"id": "addressBar", "equals": "$FIXTURES"}},
+    {"key": "escape"},
+    {"assertFocused": "fileTable"},
+    {"assertValue": {"id": "addressBar", "equals": "$FIXTURES"}}
+  ]
+}
