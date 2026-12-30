@@ -1,0 +1,122 @@
+import Foundation
+import Testing
+@testable import ExplorerCore
+
+/// Events received from a watcher.
+private final class Recorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var recorded: [FolderWatcher.Event] = []
+
+    var events: [FolderWatcher.Event] { lock.withLock { recorded } }
+
+    func record(_ event: FolderWatcher.Event) { lock.withLock { recorded.append(event) } }
+
+    /// True as soon as `event` has arrived, false after 3 s without it.
+    func receives(_ event: FolderWatcher.Event) async throws -> Bool {
+        let deadline = ContinuousClock.now + .seconds(3)
+        while !events.contains(event) {
+            if ContinuousClock.now > deadline { return false }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        return true
+    }
+}
+
+/// A started watcher on `folder`. Waits first, so that the events of setting up are not seen.
+private func watch(_ folder: URL) async throws -> (FolderWatcher, Recorder) {
+    try await Task.sleep(for: .milliseconds(500))
+    let recorder = Recorder()
+    let watcher = FolderWatcher(folder: folder) { recorder.record($0) }
+    watcher.start()
+    watcher.waitUntilStarted()
+    return (watcher, recorder)
+}
+
+@Suite struct FolderWatcherTests {
+    @Test func createFileFires() async throws {
+        let tmp = try TempDir()
+        defer { tmp.remove() }
+        let (watcher, recorder) = try await watch(tmp.url)
+        defer { watcher.stop() }
+
+        try tmp.file("a")
+
+        #expect(try await recorder.receives(.contentsChanged))
+    }
+
+    @Test func deleteFileFires() async throws {
+        let tmp = try TempDir()
+        defer { tmp.remove() }
+        let file = try tmp.file("a")
+        let (watcher, recorder) = try await watch(tmp.url)
+        defer { watcher.stop() }
+
+        try FileManager.default.removeItem(at: file)
+
+        #expect(try await recorder.receives(.contentsChanged))
+    }
+
+    @Test func grandchildChangeIgnored() async throws {
+        let tmp = try TempDir()
+        defer { tmp.remove() }
+        try tmp.dir("sub")
+        let (watcher, recorder) = try await watch(tmp.url)
+        defer { watcher.stop() }
+
+        try tmp.file("sub/x")
+        try await Task.sleep(for: .seconds(1))
+
+        #expect(recorder.events == [])
+    }
+
+    @Test func burstIsCoalesced() async throws {
+        let tmp = try TempDir()
+        defer { tmp.remove() }
+        let (watcher, recorder) = try await watch(tmp.url)
+        defer { watcher.stop() }
+
+        for i in 0..<500 { try tmp.file("f\(i)") }
+        #expect(try await recorder.receives(.contentsChanged))
+        try await Task.sleep(for: .seconds(1))
+
+        #expect(recorder.events.count <= 3)
+    }
+
+    @Test func folderRemovalReportsGone() async throws {
+        let tmp = try TempDir()
+        defer { tmp.remove() }
+        let sub = try tmp.dir("sub")
+        try tmp.file("sub/a")
+        let (watcher, recorder) = try await watch(sub)
+        defer { watcher.stop() }
+
+        try FileManager.default.removeItem(at: sub)
+
+        #expect(try await recorder.receives(.folderGone))
+    }
+
+    @Test func folderRenameReportsGone() async throws {
+        let tmp = try TempDir()
+        defer { tmp.remove() }
+        let sub = try tmp.dir("sub")
+        let (watcher, recorder) = try await watch(sub)
+        defer { watcher.stop() }
+
+        try FileManager.default.moveItem(at: sub, to: tmp.url.appending(path: "moved"))
+
+        #expect(try await recorder.receives(.folderGone))
+    }
+
+    @Test func stopSilences() async throws {
+        let tmp = try TempDir()
+        defer { tmp.remove() }
+        let (watcher, recorder) = try await watch(tmp.url)
+
+        watcher.stop()
+        watcher.stop()
+        try tmp.file("a")
+        try await Task.sleep(for: .seconds(1))
+
+        #expect(recorder.events == [])
+    }
+}

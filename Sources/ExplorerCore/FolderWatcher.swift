@@ -1,0 +1,174 @@
+import CoreServices
+import Foundation
+import os
+
+/// Reports changes to one folder's direct contents, using FSEvents.
+///
+/// Neither `start()` nor `stop()` touches the filesystem on the caller's thread.
+public final class FolderWatcher: @unchecked Sendable {
+    public enum Event: Sendable, Equatable {
+        case contentsChanged
+        /// The watched folder was removed or renamed.
+        case folderGone
+    }
+
+    private let folder: URL
+    private let latency: TimeInterval
+    private let handler: @Sendable (Event) -> Void
+    private let queue = DispatchQueue(label: "Explorer.FolderWatcher", qos: .utility)
+    private let lock = NSLock()
+    private var watch: Watch?
+
+    /// Watches `folder` (non-recursive interest: events for the folder itself and its direct children).
+    /// Coalesces: at most one callback per `latency`. Callback on an internal serial queue.
+    public init(folder: URL, latency: TimeInterval = 0.3, handler: @escaping @Sendable (Event) -> Void) {
+        self.folder = folder
+        self.latency = latency
+        self.handler = handler
+    }
+
+    deinit { stop() }
+
+    public func start() {
+        lock.withLock {
+            guard watch == nil else { return }
+            let watch = Watch(latency: latency, queue: queue, handler: handler)
+            self.watch = watch
+            queue.async { [folder] in watch.open(folder) }
+        }
+    }
+
+    /// No callback begins after this returns, though one already running may still be finishing.
+    public func stop() {
+        lock.withLock {
+            guard let watch else { return }
+            self.watch = nil
+            watch.isStopped.withLock { $0 = true }
+            queue.async { watch.close() }
+        }
+    }
+
+    /// Returns once the stream asked for by `start()` is running. For tests.
+    func waitUntilStarted() {
+        queue.sync {}
+    }
+}
+
+/// One run of the stream. The stream retains it, not the `FolderWatcher`, which can therefore
+/// be released while running. Everything but `isStopped` is confined to `queue`.
+private final class Watch: @unchecked Sendable {
+    let isStopped = OSAllocatedUnfairLock(initialState: false)
+    private let latency: TimeInterval
+    private let queue: DispatchQueue
+    private let handler: @Sendable (FolderWatcher.Event) -> Void
+    private var stream: FSEventStreamRef?
+    /// The folder's real path, which is what FSEvents reports.
+    private var path = ""
+    private var lastDelivery: DispatchTime?
+    /// An event held back until `latency` has passed since the last one.
+    private var pending: FolderWatcher.Event?
+
+    init(latency: TimeInterval, queue: DispatchQueue, handler: @escaping @Sendable (FolderWatcher.Event) -> Void) {
+        self.latency = latency
+        self.queue = queue
+        self.handler = handler
+    }
+
+    func open(_ folder: URL) {
+        guard !isStopped.withLock({ $0 }) else { return }
+        guard let resolved = realpath(folder.path(percentEncoded: false), nil) else {
+            deliver(.folderGone)
+            return
+        }
+        path = String(cString: resolved)
+        free(resolved)
+
+        var context = FSEventStreamContext(
+            version: 0,
+            info: Unmanaged.passUnretained(self).toOpaque(),
+            retain: { info in
+                guard let info else { return nil }
+                _ = Unmanaged<Watch>.fromOpaque(info).retain()
+                return info
+            },
+            release: { info in
+                if let info { Unmanaged<Watch>.fromOpaque(info).release() }
+            },
+            copyDescription: nil
+        )
+        let callback: FSEventStreamCallback = { _, info, count, paths, flags, _ in
+            guard let info else { return }
+            let paths = paths.assumingMemoryBound(to: UnsafePointer<CChar>.self)
+            Unmanaged<Watch>.fromOpaque(info).takeUnretainedValue().receive(
+                (0..<count).map { (String(cString: paths[$0]), flags[$0]) }
+            )
+        }
+        guard let stream = FSEventStreamCreate(
+            nil, callback, &context, [path] as CFArray,
+            FSEventStreamEventId(kFSEventStreamEventIdSinceNow), latency,
+            FSEventStreamCreateFlags(kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagNoDefer)
+        ) else { return }
+        FSEventStreamSetDispatchQueue(stream, queue)
+        guard FSEventStreamStart(stream) else {
+            FSEventStreamInvalidate(stream)
+            FSEventStreamRelease(stream)
+            return
+        }
+        self.stream = stream
+    }
+
+    func close() {
+        guard let stream else { return }
+        self.stream = nil
+        FSEventStreamStop(stream)
+        FSEventStreamInvalidate(stream)
+        FSEventStreamRelease(stream)
+    }
+
+    private func receive(_ events: [(path: String, flags: FSEventStreamEventFlags)]) {
+        var changed = false
+        for (eventPath, flags) in events {
+            // Events were dropped, so anything may have changed.
+            if flags & FSEventStreamEventFlags(kFSEventStreamEventFlagMustScanSubDirs) != 0 { changed = true }
+            if eventPath == path || eventPath == path + "/" {
+                let moved = kFSEventStreamEventFlagItemRemoved | kFSEventStreamEventFlagItemRenamed
+                // The flags accumulate, so ask whether it is really gone.
+                var info = stat()
+                if flags & FSEventStreamEventFlags(moved) != 0, lstat(path, &info) != 0, errno == ENOENT {
+                    deliver(.folderGone)
+                    return
+                }
+                changed = true
+            } else if (eventPath as NSString).deletingLastPathComponent == path {
+                changed = true
+            }
+        }
+        if changed { deliver(.contentsChanged) }
+    }
+
+    /// Calls the handler now, or once `latency` has passed since it was last called.
+    private func deliver(_ event: FolderWatcher.Event) {
+        if pending != nil {
+            // Losing the folder says more than a change in it.
+            if event == .folderGone { pending = event }
+            return
+        }
+        let now = DispatchTime.now()
+        if let lastDelivery, now < lastDelivery + latency {
+            pending = event
+            queue.asyncAfter(deadline: lastDelivery + latency) { [self] in
+                guard let event = pending else { return }
+                pending = nil
+                call(event)
+            }
+        } else {
+            call(event)
+        }
+    }
+
+    private func call(_ event: FolderWatcher.Event) {
+        guard !isStopped.withLock({ $0 }) else { return }
+        lastDelivery = .now()
+        handler(event)
+    }
+}
