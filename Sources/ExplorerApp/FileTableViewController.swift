@@ -8,6 +8,8 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
     private let scroll = NSScrollView()
     private let message = NSTextField(labelWithString: "")
     private let icons = IconCache()
+    /// True while something else, such as the address field, must not lose focus to a new listing.
+    var holdsFocusElsewhere: () -> Bool = { false }
 
     /// What the table shows; `state` may be ahead of it until `update()`.
     private var items: [FileItem] = []
@@ -105,7 +107,11 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
             table.reloadData()
             let rows = items.indices.filter { selected.contains(items[$0].url) }
             table.selectRowIndexes(IndexSet(rows), byExtendingSelection: false)
-            scroll.contentView.scroll(to: origin)
+            // The list may have become shorter than where we were.
+            table.tile()
+            let clip = scroll.contentView
+            let wanted = NSRect(origin: origin, size: clip.bounds.size)
+            clip.scroll(to: clip.constrainBoundsRect(wanted).origin)
             scroll.reflectScrolledClipView(scroll.contentView)
         }
 
@@ -115,7 +121,7 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
 
     /// Focus goes to a newly listed table, and never stays on a hidden one.
     private func moveFocus(isNewFolder: Bool) {
-        guard let window = view.window else { return }
+        guard let window = view.window, !holdsFocusElsewhere() else { return }
         if state.listingError != nil {
             if isNewFolder || window.firstResponder === table { window.makeFirstResponder(nil) }
         } else if isNewFolder || window.firstResponder === window {
@@ -126,12 +132,15 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
     /// The folder we came from if it is here, else the first row.
     private func selectDefaultRow() {
         guard !items.isEmpty else { return }
-        var row = 0
-        if let previous = state.cameFrom?.standardizedFileURL.path {
-            row = items.firstIndex { $0.url.path == previous } ?? 0
-        }
+        let row = state.cameFrom.flatMap(row(of:)) ?? 0
         table.selectRowIndexes([row], byExtendingSelection: false)
         table.scrollRowToVisible(row)
+    }
+
+    private func row(of url: URL) -> Int? {
+        // Standardizing drops "/private", which the listed URLs may or may not have.
+        let paths = [url.path, url.standardizedFileURL.path]
+        return items.firstIndex { paths.contains($0.url.path) }
     }
 
     private func showError(_ error: ListingError?) {

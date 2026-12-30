@@ -40,6 +40,20 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         state.onBrokenLink = { [weak self] in self?.showBrokenLinkAlert() }
         setUpCommands()
         state.reload()
+        loadRootName()
+    }
+
+    /// The startup volume's name is read from disk, so it arrives after the window does.
+    private func loadRootName() {
+        Task {
+            guard let name = await Self.startupVolumeName() else { return }
+            navBar.rootName = name
+            showLocation()
+        }
+    }
+
+    @concurrent private static func startupVolumeName() async -> String? {
+        PathParser.segments(for: URL(filePath: "/", directoryHint: .isDirectory)).first?.title
     }
 
     @available(*, unavailable)
@@ -89,7 +103,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     private func showLocation() {
         let folder = state.history.current
         // Display names need a metadata fetch, which the main thread must not do.
-        let title = folder.lastPathComponent.replacingOccurrences(of: ":", with: "/")
+        let title = folder.folderTitle(rootName: navBar.rootName)
         window?.title = title
         tabStrip.title = title
         addressBar.stringValue = folder.standardizedFileURL.path

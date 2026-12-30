@@ -1,6 +1,13 @@
 import AppKit
 import ExplorerCore
 
+extension URL {
+    /// A folder's short name, without reading the disk; "/" goes by the startup volume's name.
+    func folderTitle(rootName: String) -> String {
+        path == "/" ? rootName : lastPathComponent.replacingOccurrences(of: ":", with: "/")
+    }
+}
+
 /// The nav row: Back, Forward, Up and Recent, then the address bar and the search field.
 final class NavBarView: NSVisualEffectView {
     var onBack: (() -> Void)?
@@ -14,6 +21,8 @@ final class NavBarView: NSVisualEffectView {
     private let recent = NavBarView.button("chevron.down", label: "Recent folders", identifier: "navRecent")
     private let searchField = NSSearchField()
     private var history: NavigationHistory?
+    /// What the root folder is called in the Recent menu.
+    var rootName = "/"
 
     init(addressBar: NSView) {
         super.init(frame: .zero)
@@ -90,7 +99,7 @@ final class NavBarView: NSVisualEffectView {
         icon.size = NSSize(width: 16, height: 16)
         let menu = NSMenu()
         for url in history.recent {
-            let name = url.lastPathComponent.replacingOccurrences(of: ":", with: "/")
+            let name = url.folderTitle(rootName: rootName)
             let item = NSMenuItem(title: name, action: #selector(selectRecent), keyEquivalent: "")
             item.target = self
             item.representedObject = url
