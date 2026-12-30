@@ -77,6 +77,10 @@ final class SidebarItemView: NSTableCellView {
         textField?.stringValue = item.title
         imageView?.image = NSImage(systemSymbolName: item.symbol, accessibilityDescription: nil)
         let canEject = item.kind == .volume(ejectable: true)
+        let alpha: CGFloat = item.isAvailable ? 1 : 0.4
+        imageView?.alphaValue = alpha
+        textField?.alphaValue = alpha
+        toolTip = item.isAvailable ? nil : "Not available"
         eject.isHidden = !canEject
         ejectWidth?.constant = canEject ? 16 : 0
         eject.toolTip = "Eject \(item.title)"

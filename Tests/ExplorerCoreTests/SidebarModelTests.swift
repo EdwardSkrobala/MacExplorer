@@ -113,14 +113,19 @@ private func folder(_ path: String) -> URL {
         #expect(model.pinned.map(\.lastPathComponent) == ["c", "b", "a"])
     }
 
-    @Test func missingPinnedOmitted() throws {
+    @Test func missingPinnedUnavailable() throws {
         let tmp = try TempDir()
         defer { tmp.remove() }
         let pinned = try tmp.dir("pinned")
         let model = SidebarModel(pinned: [pinned])
+        #expect(section("Favorites", model, home: tmp.url).filter { $0.kind == .pinned }.map(\.isAvailable) == [true])
         try FileManager.default.removeItem(at: pinned)
 
-        #expect(!section("Favorites", model, home: tmp.url).contains { $0.kind == .pinned })
+        let row = try #require(section("Favorites", model, home: tmp.url).last)
+
+        #expect(row.kind == .pinned)
+        #expect(row.title == "pinned")
+        #expect(!row.isAvailable)
         #expect(model.pinned == [pinned])
     }
 
@@ -129,7 +134,7 @@ private func folder(_ path: String) -> URL {
         defer { tmp.remove() }
         let urls = [try tmp.dir("b"), try tmp.dir("a")]
 
-        let decoded = SidebarModel.decodePinned(SidebarModel.encodePinned(urls))
+        let decoded = SidebarModel.decodePinned(SidebarModel.encodePinned(urls).data)
 
         #expect(paths(decoded.urls) == paths(urls))
     }
@@ -139,14 +144,16 @@ private func folder(_ path: String) -> URL {
         defer { tmp.remove() }
         let kept = try tmp.dir("kept")
         let gone = try tmp.dir("gone")
-        let data = SidebarModel.encodePinned([gone, kept])
+        let data = SidebarModel.encodePinned([gone, kept]).data
         try FileManager.default.removeItem(at: gone)
 
         let decoded = SidebarModel.decodePinned(data)
 
         #expect(decoded.urls.map(\.lastPathComponent) == ["gone", "kept"])
         let model = SidebarModel(pinned: decoded.urls)
-        #expect(section("Favorites", model, home: tmp.url).filter { $0.kind == .pinned }.map(\.title) == ["kept"])
+        let rows = section("Favorites", model, home: tmp.url).filter { $0.kind == .pinned }
+        #expect(rows.map(\.title) == ["gone", "kept"])
+        #expect(rows.map(\.isAvailable) == [false, true])
         #expect(SidebarModel.decodePinned(Data("junk".utf8)).urls == [])
     }
 
@@ -155,7 +162,7 @@ private func folder(_ path: String) -> URL {
         defer { tmp.remove() }
         let later = tmp.url.appending(path: "later", directoryHint: .isDirectory)
 
-        let decoded = SidebarModel.decodePinned(SidebarModel.encodePinned([later]))
+        let decoded = SidebarModel.decodePinned(SidebarModel.encodePinned([later]).data)
 
         #expect(decoded.urls.map(\.lexicalPath) == [later.lexicalPath])
         #expect(!decoded.needsResave)
@@ -165,7 +172,7 @@ private func folder(_ path: String) -> URL {
         let tmp = try TempDir()
         defer { tmp.remove() }
         let old = try tmp.dir("old")
-        let data = SidebarModel.encodePinned([old])
+        let data = SidebarModel.encodePinned([old]).data
         let new = tmp.url.appending(path: "new", directoryHint: .isDirectory)
         try FileManager.default.moveItem(at: old, to: new)
 
@@ -179,13 +186,44 @@ private func folder(_ path: String) -> URL {
         let tmp = try TempDir()
         defer { tmp.remove() }
         let pinned = try tmp.dir("pinned")
-        let data = SidebarModel.encodePinned([pinned])
+        let data = SidebarModel.encodePinned([pinned]).data
         try FileManager.default.moveItem(at: pinned, to: try tmp.dir(trash).appending(path: "pinned"))
 
         let decoded = SidebarModel.decodePinned(data)
 
         #expect(decoded.urls.map(\.lexicalPath) == [pinned.lexicalPath])
         #expect(!decoded.needsResave)
+    }
+
+    /// Saving while a pin is away must not lose what can find it again.
+    @Test func savingKeepsBookmarkOfMissingPin() throws {
+        let tmp = try TempDir()
+        defer { tmp.remove() }
+        let pinned = try tmp.dir("pinned")
+        let data = SidebarModel.encodePinned([pinned]).data
+        let trashed = try tmp.dir(".Trash").appending(path: "pinned")
+        try FileManager.default.moveItem(at: pinned, to: trashed)
+
+        let away = SidebarModel.decodePinned(data)
+        let resaved = SidebarModel.encodePinned(away.urls, bookmarks: away.bookmarks).data
+        let renamed = tmp.url.appending(path: "renamed", directoryHint: .isDirectory)
+        try FileManager.default.moveItem(at: trashed, to: renamed)
+
+        #expect(paths(SidebarModel.decodePinned(resaved).urls) == paths([renamed]))
+    }
+
+    /// Renamed while the app runs, then saved again, as when another folder is pinned.
+    @Test func savingKeepsBookmarkOfPinRenamedSinceTheLastSave() throws {
+        let tmp = try TempDir()
+        defer { tmp.remove() }
+        let pinned = try tmp.dir("pinned")
+        let first = SidebarModel.encodePinned([pinned])
+        let renamed = tmp.url.appending(path: "renamed", directoryHint: .isDirectory)
+        try FileManager.default.moveItem(at: pinned, to: renamed)
+
+        let second = SidebarModel.encodePinned([pinned], bookmarks: first.bookmarks)
+
+        #expect(paths(SidebarModel.decodePinned(second.data).urls) == paths([renamed]))
     }
 
     @Test func volumeClassification() {

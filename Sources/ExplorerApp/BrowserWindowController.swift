@@ -74,7 +74,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
 
     private func setUpCommands() {
         sidebar.onSelect = { [weak self] in self?.state.navigate(to: $0) }
-        navBar.onToggleSidebar = { [weak self] in self?.toggleSidebar() }
+        sidebar.onClick = { [weak self] in self?.fileTable.focus() }
+        // Keys must not go on reaching a sidebar that is out of sight.
+        split.onCollapse = { [weak self] in
+            guard let self, !addressBar.isEditing else { return }
+            fileTable.focus()
+        }
+        navBar.onToggleSidebar = { [weak self] in self?.split.toggle() }
         navBar.onBack = { [weak self] in self?.state.goBack() }
         navBar.onForward = { [weak self] in self?.state.goForward() }
         navBar.onUp = { [weak self] in self?.state.goUp() }
@@ -84,7 +90,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         addressBar.onRevealFile = { [weak self] in self?.state.reveal($0) }
         addressBar.onFocusContent = { [weak self] in self?.fileTable.focus() }
         addressBar.showsHidden = { [weak self] in self?.state.showHidden ?? false }
-        fileTable.holdsFocusElsewhere = { [weak self] in self?.addressBar.isEditing ?? false }
+        fileTable.holdsFocusElsewhere = { [weak self] in
+            guard let self else { return false }
+            return addressBar.isEditing || sidebar.keepsFocus
+        }
 
         dispatcher.handlers = [
             .goBack: { [weak self] in self?.state.goBack() },
@@ -93,7 +102,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             .openSelection: { [weak self] in self?.fileTable.openSelection() },
             .editAddress: { [weak self] in self?.addressBar.beginEditing() },
             .refresh: { [weak self] in self?.state.reload() },
-            .toggleSidebar: { [weak self] in self?.toggleSidebar() },
+            .toggleSidebar: { [weak self] in self?.split.toggle() },
         ]
         dispatcher.isAvailable = { [weak self] command in
             command != .openSelection || self?.fileTable.isFocused == true
@@ -113,13 +122,6 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             let isTextInput = window.firstResponder is NSText
             return dispatcher.handle(event, firstResponderIsTextInput: isTextInput) ? nil : event
         }
-    }
-
-    private func toggleSidebar() {
-        // Keys must not go on reaching a sidebar that is out of sight.
-        let hadFocus = sidebar.hasFocus
-        split.toggle()
-        if hadFocus, split.isCollapsed { fileTable.focus() }
     }
 
     func windowWillClose(_ notification: Notification) {

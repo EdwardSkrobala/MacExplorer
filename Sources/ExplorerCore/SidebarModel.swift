@@ -10,12 +10,15 @@ public struct SidebarItem: Sendable, Equatable, Identifiable {
     /// SF Symbol name.
     public let symbol: String
     public let kind: Kind
+    /// False for a pinned folder that is not there now.
+    public let isAvailable: Bool
 
-    public init(url: URL, title: String, symbol: String, kind: Kind) {
+    public init(url: URL, title: String, symbol: String, kind: Kind, isAvailable: Bool = true) {
         self.url = url
         self.title = title
         self.symbol = symbol
         self.kind = kind
+        self.isAvailable = isAvailable
     }
 }
 
@@ -64,7 +67,7 @@ public struct SidebarModel: Sendable, Equatable {
         pinned.insert(moved, at: to ?? pinned.count)
     }
 
-    /// Favorites (the default ones and the pinned, those that exist), "iCloud" if iCloud Drive is
+    /// Favorites (the default ones that exist, then every pinned folder), "iCloud" if iCloud Drive is
     /// set up, and "Locations" with the mounted volumes, the startup volume first.
     /// Touches the filesystem: never call on the main thread.
     public func sections(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> [SidebarSection] {
@@ -72,14 +75,14 @@ public struct SidebarModel: Sendable, Equatable {
         let defaultPaths = Set(defaults.map(\.url.lexicalPath))
         var favorites = defaults.filter { Self.isFolder($0.url) }
         favorites += pinned
-            .filter { !defaultPaths.contains($0.lexicalPath) && Self.isFolder($0) }
+            .filter { !defaultPaths.contains($0.lexicalPath) }
             .map { url in
                 SidebarItem(
                     url: url,
                     // As the file table names it: localized, ":" shown as "/".
                     title: FileManager.default.displayName(atPath: url.lexicalPath)
                         .replacingOccurrences(of: ":", with: "/"),
-                    symbol: "folder", kind: .pinned
+                    symbol: "folder", kind: .pinned, isAvailable: Self.isFolder(url)
                 )
             }
         var sections = [SidebarSection(title: "Favorites", items: favorites)]
@@ -101,34 +104,48 @@ public struct SidebarModel: Sendable, Equatable {
         var path: String
     }
 
-    /// Every folder is kept, missing ones by path alone.
+    /// Every folder is kept. One that cannot be bookmarked now, being away, keeps the bookmark it
+    /// has in `bookmarks`, which are keyed by lexical path; the ones written are returned.
     /// Touches the filesystem: never call on the main thread.
-    public static func encodePinned(_ urls: [URL]) -> Data {
-        let entries = urls.map { PinnedEntry(bookmark: try? $0.bookmarkData(), path: $0.lexicalPath) }
+    public static func encodePinned(
+        _ urls: [URL], bookmarks: [String: Data] = [:]
+    ) -> (data: Data, bookmarks: [String: Data]) {
+        var written: [String: Data] = [:]
+        let entries = urls.map { url in
+            let path = url.lexicalPath
+            let bookmark = (try? url.bookmarkData()) ?? bookmarks[path]
+            written[path] = bookmark
+            return PinnedEntry(bookmark: bookmark, path: path)
+        }
         // An array of strings and data always encodes.
-        return (try? PropertyListEncoder().encode(entries)) ?? Data()
+        return ((try? PropertyListEncoder().encode(entries)) ?? Data(), written)
     }
 
     /// A folder whose bookmark does not resolve, or leads into a Trash, keeps its saved path, so
-    /// that it can come back. `needsResave` if a bookmark is stale or its folder has moved.
+    /// that it can come back. `bookmarks` are the saved ones, to be passed back to `encodePinned`.
+    /// `needsResave` if a bookmark is stale or its folder has moved.
     /// Nothing is mounted to resolve one. Touches the filesystem: never call on the main thread.
-    public static func decodePinned(_ data: Data) -> (urls: [URL], needsResave: Bool) {
+    public static func decodePinned(_ data: Data) -> (urls: [URL], bookmarks: [String: Data], needsResave: Bool) {
         let entries = (try? PropertyListDecoder().decode([PinnedEntry].self, from: data)) ?? []
+        var bookmarks: [String: Data] = [:]
         var needsResave = false
         let urls = entries.map { entry in
             let saved = URL(filePath: entry.path, directoryHint: .isDirectory)
+            var url = saved
             var isStale = false
-            guard let bookmark = entry.bookmark,
-                  let resolved = try? URL(
-                      resolvingBookmarkData: bookmark, options: [.withoutUI, .withoutMounting],
-                      relativeTo: nil, bookmarkDataIsStale: &isStale
-                  ),
-                  !isInTrash(resolved)
-            else { return saved }
-            if isStale || resolved.lexicalPath != saved.lexicalPath { needsResave = true }
-            return resolved
+            if let bookmark = entry.bookmark,
+               let resolved = try? URL(
+                   resolvingBookmarkData: bookmark, options: [.withoutUI, .withoutMounting],
+                   relativeTo: nil, bookmarkDataIsStale: &isStale
+               ),
+               !isInTrash(resolved) {
+                if isStale || resolved.lexicalPath != saved.lexicalPath { needsResave = true }
+                url = resolved
+            }
+            bookmarks[url.lexicalPath] = entry.bookmark
+            return url
         }
-        return (urls, needsResave)
+        return (urls, bookmarks, needsResave)
     }
 
     private static func isInTrash(_ url: URL) -> Bool {

@@ -37,6 +37,8 @@ private final class SidebarNode: NSObject {
 /// The source list of favorites, iCloud Drive and volumes.
 @MainActor final class SidebarViewController: NSViewController {
     var onSelect: ((URL) -> Void)?
+    /// A row has been clicked, which takes the focus on to the content.
+    var onClick: (() -> Void)?
 
     private static let favorites = "Favorites"
     private static let pinnedKey = "pinnedFolders"
@@ -49,6 +51,12 @@ private final class SidebarNode: NSObject {
     /// False in UI tests, which neither read nor write the user's pins.
     private let persists: Bool
     private var model = SidebarModel()
+    /// The saved bookmark of each pin, by path; a save must not lose that of a missing folder.
+    private var bookmarks: [String: Data] = [:]
+    /// Volumes being ejected, by path.
+    private var ejecting: Set<String> = []
+    /// True if the selection was last moved with the keyboard.
+    private var isKeyboardDriven = false
     /// Until the saved pins are read, a change would overwrite them.
     private var isLoaded = false
     private var sections: [SidebarNode] = []
@@ -119,7 +127,10 @@ private final class SidebarNode: NSObject {
         loadPins()
     }
 
-    var hasFocus: Bool { view.window?.firstResponder === outline }
+    private var hasFocus: Bool { view.window?.firstResponder === outline }
+
+    /// True while the arrow keys are going through the sidebar, which a new listing must not stop.
+    var keepsFocus: Bool { isKeyboardDriven && hasFocus }
 
     /// Reads the sections again, off the main thread.
     func reload() {
@@ -150,6 +161,7 @@ private final class SidebarNode: NSObject {
         Task {
             let saved = await Self.decode(data)
             model = SidebarModel(pinned: saved.urls)
+            bookmarks = saved.bookmarks
             isLoaded = true
             if saved.needsResave { save() }
             reload()
@@ -161,8 +173,10 @@ private final class SidebarNode: NSObject {
         let urls = model.pinned
         saving = Task { [previous = saving] in
             await previous?.value
-            let data = await Self.encode(urls)
-            UserDefaults.standard.set(data, forKey: Self.pinnedKey)
+            // Read only now: the save before may have made new ones.
+            let saved = await Self.encode(urls, bookmarks: bookmarks)
+            bookmarks = saved.bookmarks
+            UserDefaults.standard.set(saved.data, forKey: Self.pinnedKey)
         }
     }
 
@@ -170,12 +184,16 @@ private final class SidebarNode: NSObject {
         model.sections()
     }
 
-    @concurrent private static func decode(_ data: Data) async -> (urls: [URL], needsResave: Bool) {
+    @concurrent private static func decode(
+        _ data: Data
+    ) async -> (urls: [URL], bookmarks: [String: Data], needsResave: Bool) {
         SidebarModel.decodePinned(data)
     }
 
-    @concurrent private static func encode(_ urls: [URL]) async -> Data {
-        SidebarModel.encodePinned(urls)
+    @concurrent private static func encode(
+        _ urls: [URL], bookmarks: [String: Data]
+    ) async -> (data: Data, bookmarks: [String: Data]) {
+        SidebarModel.encodePinned(urls, bookmarks: bookmarks)
     }
 
     private func show(_ loaded: [SidebarSection]) {
@@ -193,7 +211,10 @@ private final class SidebarNode: NSObject {
         guard let path = current?.lexicalPath else { return }
         // A folder in two sections keeps the row that was chosen.
         if node(at: outline.selectedRow)?.item?.url.lexicalPath == path { return }
-        let row = (0..<outline.numberOfRows).first { node(at: $0)?.item?.url.lexicalPath == path }
+        let row = (0..<outline.numberOfRows).first {
+            guard let item = node(at: $0)?.item else { return false }
+            return item.isAvailable && item.url.lexicalPath == path
+        }
         isUpdating = true
         if let row {
             outline.selectRowIndexes([row], byExtendingSelection: false)
@@ -208,7 +229,12 @@ private final class SidebarNode: NSObject {
     }
 
     @objc private func rowClicked() {
-        if let url = node(at: outline.clickedRow)?.item?.url { onSelect?(url) }
+        // No row: a press that selected one has ended somewhere else.
+        guard outline.clickedRow >= 0 else { return selectCurrent() }
+        guard let item = node(at: outline.clickedRow)?.item, item.isAvailable else { return }
+        isKeyboardDriven = false
+        onSelect?(item.url)
+        onClick?()
     }
 
     // MARK: - Volumes
@@ -223,7 +249,11 @@ private final class SidebarNode: NSObject {
 
     /// The row goes when the system says the volume has.
     private func eject(_ item: SidebarItem) {
+        // A second click would fail, on a volume that the first is taking away.
+        let path = item.url.lexicalPath
+        guard ejecting.insert(path).inserted else { return }
         Task {
+            defer { ejecting.remove(path) }
             do {
                 try await Self.unmount(item.url)
             } catch {
@@ -307,7 +337,7 @@ extension SidebarViewController: NSOutlineViewDataSource, NSOutlineViewDelegate 
     }
 
     func outlineView(_ outlineView: NSOutlineView, shouldSelectItem item: Any) -> Bool {
-        (item as? SidebarNode)?.item != nil
+        (item as? SidebarNode)?.item?.isAvailable == true
     }
 
     func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
@@ -336,6 +366,7 @@ extension SidebarViewController: NSOutlineViewDataSource, NSOutlineViewDelegate 
         guard !isUpdating, event != .leftMouseDown, event != .leftMouseDragged,
               let url = node(at: outline.selectedRow)?.item?.url
         else { return }
+        isKeyboardDriven = event == .keyDown
         onSelect?(url)
     }
 
@@ -352,6 +383,14 @@ extension SidebarViewController: NSOutlineViewDataSource, NSOutlineViewDelegate 
         let writer = NSPasteboardItem()
         writer.setString(entry.url.absoluteString, forType: Self.pinnedType)
         return writer
+    }
+
+    func outlineView(
+        _ outlineView: NSOutlineView, draggingSession session: NSDraggingSession,
+        endedAt screenPoint: NSPoint, operation: NSDragOperation
+    ) {
+        // The press that started the drag selected the row without going there.
+        selectCurrent()
     }
 
     /// Drops go between the pinned folders, or at the end of Favorites.
