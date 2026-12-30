@@ -65,6 +65,8 @@ final class FileOperationEngine {
             case let .rename(item, newName): try await rename(item, to: newName)
             case let .duplicate(items): try await duplicate(items)
             case let .mergeInto(source, target): try await merge(source, into: target)
+            case let .batchRename(renames):
+                try await batchRename(renames.map { (FS.path($0.0), $0.1) })
             }
         } catch {
             // Only cancellation gets this far; what was done is recorded.
@@ -105,7 +107,8 @@ final class FileOperationEngine {
         case .duplicate: some.map { .duplicate($0) }
         // One item, done whole or not at all.
         case .createFolder, .createFile, .rename: operation
-        case .mergeInto, .deletePermanently: nil
+        // All or none, so what is left after a failure is not the operation's to repeat.
+        case .mergeInto, .deletePermanently, .batchRename: nil
         }
     }
 
@@ -117,7 +120,18 @@ final class FileOperationEngine {
         var cancelled = false
         do {
             for step in record.steps { try count(step) }
-            for step in record.steps.reversed() {
+            // Renames made together are reverted together, as their names may depend on each other.
+            let renames = record.steps.compactMap { step -> (String, String)? in
+                guard case let .renameBack(from, to) = step else { return nil }
+                return (FS.path(from), FS.name(FS.path(to)))
+            }
+            let together = renames.count > 1 && renames.count == record.steps.count
+            if together {
+                let mark = steps.count
+                defer { steps.removeSubrange(mark...) }
+                try await batchRename(renames)
+            }
+            for step in record.steps.reversed() where !together {
                 try checkCancelled()
                 try await revert(step)
                 if !errors.isEmpty { break }
@@ -229,8 +243,9 @@ final class FileOperationEngine {
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
+                let failed = (error as? FS.Failure)?.path ?? path
                 let failure = OperationError(
-                    url: FS.url(path, isDirectory: FS.info(path).map(FS.isDirectory) ?? false),
+                    url: FS.url(failed, isDirectory: FS.info(failed).map(FS.isDirectory) ?? false),
                     message: error.localizedDescription
                 )
                 if skipAllErrors {
@@ -977,6 +992,84 @@ final class FileOperationEngine {
         steps.append(.renameBack(from: url, to: FS.url(source, isDirectory: FS.isDirectory(info))))
     }
 
+    /// Renames all the items or none. `batchRename` counts its own progress unless it is the
+    /// revert of a record, which has counted it already.
+    private func batchRename(_ renames: [(path: String, name: String)]) async throws {
+        let changes = renames.filter { !$0.name.utf8.elementsEqual(FS.name($0.path).utf8) }
+        if totalItems == 0 { totalItems = changes.count }
+        guard let first = changes.first else { return }
+        _ = try await attempt(first.path) { try renameTogether(changes) }
+        for change in changes {
+            currentName = change.name
+            finishItem(bytes: 0)
+        }
+    }
+
+    /// One try at renaming them all. A failure or a cancel puts back what was renamed before it
+    /// is thrown; an item that cannot be put back is recorded as it now is, and reported here.
+    private func renameTogether(_ changes: [(path: String, name: String)]) throws {
+        var isDirectory: [Bool] = []
+        for change in changes {
+            do {
+                try validate(change.name)
+                isDirectory.append(FS.isDirectory(try FS.existingInfo(change.path)))
+            } catch {
+                throw FS.Failure(error.localizedDescription, path: change.path)
+            }
+        }
+        let targets = changes.map { FS.join(FS.parent($0.path), $0.name) }
+        // A target that is some item's present name, its own included, is not free to move to.
+        let caseSensitive = FS.isCaseSensitive(FS.parent(changes[0].path))
+        func key(_ path: String) -> String { caseSensitive ? path : path.lowercased() }
+        let sources = Set(changes.map { key($0.path) })
+        let inTwoSteps = targets.contains { sources.contains(key($0)) }
+
+        var current = changes.map(\.path)
+        var moves: [(item: Int, from: String, to: String)] = []
+        func move(_ item: Int, to target: String) throws {
+            try checkCancelled()
+            let code = FS.renameExclusively(current[item], to: target)
+            guard code == 0 else {
+                throw FS.Failure(String(cString: strerror(code)), path: changes[item].path)
+            }
+            moves.append((item, current[item], target))
+            current[item] = target
+            hooks.didTransferItem?(FS.url(changes[item].path, isDirectory: isDirectory[item])) { flag.set() }
+        }
+        func record(_ item: Int) {
+            let url = FS.url(current[item], isDirectory: isDirectory[item])
+            created.append(url)
+            steps.append(.renameBack(from: url, to: FS.url(changes[item].path, isDirectory: isDirectory[item])))
+        }
+
+        do {
+            if inTwoSteps {
+                for item in changes.indices {
+                    let temporary = ".macexplorer-\(UUID().uuidString).renaming"
+                    try move(item, to: FS.join(FS.parent(changes[item].path), temporary))
+                }
+            }
+            for item in changes.indices { try move(item, to: targets[item]) }
+        } catch {
+            for done in moves.reversed() where current[done.item] == done.to {
+                if FS.renameExclusively(done.to, to: done.from) == 0 { current[done.item] = done.from }
+            }
+            let stuck = changes.indices.filter { current[$0] != changes[$0].path }
+            guard !stuck.isEmpty else { throw error }
+            // Trying again is no use now, so this is not asked about.
+            for item in stuck {
+                record(item)
+                errors.append(OperationError(
+                    url: FS.url(changes[item].path, isDirectory: isDirectory[item]),
+                    message: "\(error.localizedDescription). It is now named \u{201C}\(FS.name(current[item]))\u{201D}."
+                ))
+            }
+            if error is CancellationError { throw error }
+            return
+        }
+        changes.indices.forEach(record)
+    }
+
     private func duplicate(_ items: [URL]) async throws {
         let paths = items.map(FS.path)
         for path in paths {
@@ -1023,7 +1116,7 @@ extension FileOperation {
         case .deletePermanently: "Delete"
         case .createFolder: "New Folder"
         case .createFile: "New File"
-        case .rename: "Rename"
+        case .rename, .batchRename: "Rename"
         case .duplicate: "Duplicate"
         case .mergeInto: "Merge"
         }

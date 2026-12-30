@@ -5,9 +5,14 @@ import Foundation
 enum FileSystem {
     struct Failure: Error, LocalizedError {
         let message: String
+        /// The item that failed, if not the one the work was started on.
+        var path: String?
         var errorDescription: String? { message }
 
-        init(_ message: String) { self.message = message }
+        init(_ message: String, path: String? = nil) {
+            self.message = message
+            self.path = path
+        }
         static func posix(_ code: Int32 = errno) -> Failure { Failure(String(cString: strerror(code))) }
     }
 

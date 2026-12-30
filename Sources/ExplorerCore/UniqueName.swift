@@ -35,7 +35,7 @@ public enum UniqueName {
     }
 
     /// Splits off the last extension, dot included. A leading dot does not start one.
-    private static func split(_ name: String) -> (String, String) {
+    static func split(_ name: String) -> (String, String) {
         guard let dot = name.lastIndex(of: "."), dot != name.startIndex else { return (name, "") }
         let suffix = name[dot...]
         guard suffix.count > 1, !suffix.contains(" ") else { return (name, "") }

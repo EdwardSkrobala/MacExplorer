@@ -14,6 +14,8 @@ public enum FileOperation: Sendable {
     case duplicate([URL])
     /// Moves the contents of `source` into `target`, then trashes `source` if it was emptied.
     case mergeInto(source: URL, target: URL)
+    /// Each item gets the new file name, all or none; names may be swapped among them.
+    case batchRename([(URL, String)])
 }
 
 public struct OperationProgress: Sendable {
