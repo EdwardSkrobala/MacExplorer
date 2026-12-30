@@ -205,7 +205,9 @@ private func items(in folder: URL, showHidden: Bool = false) throws -> [String: 
             let expected = FileManager.default.displayName(atPath: item.url.path(percentEncoded: false))
             #expect(item.name == expected)
         }
-        #expect(try items(in: tmp.url)["hidden.txt"]?.name == "hidden")
+        // Finder's "Show all filename extensions" overrides the per-file flag.
+        let showsAll = UserDefaults.standard.bool(forKey: "AppleShowAllExtensions")
+        #expect(try items(in: tmp.url)["hidden.txt"]?.name == (showsAll ? "hidden.txt" : "hidden"))
     }
 }
 
