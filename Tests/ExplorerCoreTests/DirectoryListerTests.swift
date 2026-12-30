@@ -140,6 +140,48 @@ private func items(in folder: URL, showHidden: Bool = false) throws -> [String: 
         for name in names { #expect(listedScalars.contains(Array(name.unicodeScalars))) }
     }
 
+    @Test func listNamesMatchesListWithoutMetadata() throws {
+        let tmp = try TempDir()
+        defer { tmp.remove() }
+        try tmp.dir("A")
+        try tmp.dir("Foo.app")
+        try tmp.file("b.txt", bytes: 10)
+        try tmp.file(".secret")
+        try tmp.symlink("link", to: "A")
+        try tmp.symlink("dangling", to: "nowhere")
+
+        for showHidden in [false, true] {
+            let full = try DirectoryLister.list(tmp.url, showHidden: showHidden)
+            let names = try DirectoryLister.listNames(tmp.url, showHidden: showHidden)
+            let byURL = Dictionary(uniqueKeysWithValues: full.map { ($0.url, $0) })
+
+            #expect(Set(names.map(\.url)) == Set(byURL.keys))
+            for item in names {
+                let other = try #require(byURL[item.url])
+                #expect(item.name == other.name)
+                #expect(item.isDirectory == other.isDirectory)
+                #expect(item.isPackage == other.isPackage)
+                #expect(item.isHidden == other.isHidden)
+                #expect(item.isSymlink == other.isSymlink)
+                #expect(item.isBrokenSymlink == other.isBrokenSymlink)
+                #expect(item.size == nil)
+                #expect(item.dateModified == nil)
+                #expect(item.dateCreated == nil)
+                #expect(item.kind == (item.isDirectory ? "Folder" : ""))
+            }
+        }
+    }
+
+    @Test func listNamesThrowsLikeList() throws {
+        let tmp = try TempDir()
+        defer { tmp.remove() }
+        let missing = tmp.url.appending(path: "missing", directoryHint: .isDirectory)
+
+        #expect(throws: ListingError.notFound(missing)) {
+            try DirectoryLister.listNames(missing, showHidden: false)
+        }
+    }
+
     @Test func colonOnDiskIsDisplayedAsSlash() throws {
         let tmp = try TempDir()
         defer { tmp.remove() }
@@ -177,17 +219,31 @@ private func items(in folder: URL, showHidden: Bool = false) throws -> [String: 
         try expectFastListing { tmp, i in try tmp.dir("dir\(i)") }
     }
 
-    private func expectFastListing(_ make: (TempDir, Int) throws -> Void) throws {
+    /// First paint has 150 ms for 10 000 entries, so the names-only pass must leave room to draw.
+    @Test func tenThousandNamesUnder150ms() throws {
+        try expectFastListing(under: .milliseconds(150), DirectoryLister.listNames) { tmp, i in try tmp.file("file\(i)") }
+    }
+
+    @Test func tenThousandDirectoryNamesUnder150ms() throws {
+        try expectFastListing(under: .milliseconds(150), DirectoryLister.listNames) { tmp, i in try tmp.dir("dir\(i)") }
+    }
+
+    private func expectFastListing(
+        under budget: Duration = .milliseconds(500),
+        _ list: (URL, Bool) throws(ListingError) -> [FileItem] = DirectoryLister.list,
+        _ make: (TempDir, Int) throws -> Void
+    ) throws {
         let tmp = try TempDir()
         defer { tmp.remove() }
         for i in 0..<10_000 { try make(tmp, i) }
 
         var count = 0
         let elapsed = try ContinuousClock().measure {
-            count = try DirectoryLister.list(tmp.url, showHidden: false).count
+            count = try list(tmp.url, false).count
         }
 
         #expect(count == 10_000)
-        #expect(elapsed < .milliseconds(500), "listing took \(elapsed)")
+        print("listed 10000 in \(elapsed)")
+        #expect(elapsed < budget, "listing took \(elapsed)")
     }
 }
