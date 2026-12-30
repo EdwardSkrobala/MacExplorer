@@ -33,12 +33,17 @@ private final class GestureTableView: NSTableView {
 }
 
 /// The current folder as a sortable list, or the reason it cannot be listed.
-final class FileTableViewController: NSViewController, NSTableViewDataSource, NSTableViewDelegate {
+final class FileTableViewController: NSViewController, NSTableViewDataSource, NSTableViewDelegate,
+    NSMenuDelegate {
     private let state: BrowserState
     private let table = GestureTableView()
     private let scroll = NSScrollView()
     private let message = NSTextField(labelWithString: "")
     private let icons = IconCache()
+    /// False in UI tests, which neither read nor write the user's columns.
+    private let persists: Bool
+    /// What is saved, so as to write only changes.
+    private var savedLayout: ColumnLayout?
     /// True while something else, such as the address field, must not lose focus to a new listing.
     var holdsFocusElsewhere: () -> Bool = { false }
     /// Asks whether to open that many items, and calls `proceed` if so.
@@ -59,8 +64,9 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
     private var folder: URL?
     private var revision: Int?
 
-    init(state: BrowserState) {
+    init(state: BrowserState, persists: Bool) {
         self.state = state
+        self.persists = persists
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -97,22 +103,41 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
         ])
     }
 
-    private func makeTable() {
-        let columns: [(SortKey, String, CGFloat, NSTextAlignment)] = [
-            (.name, "Name", 420, .left),
-            (.dateModified, "Date Modified", 190, .left),
-            (.kind, "Kind", 160, .left),
-            (.size, "Size", 90, .right),
-        ]
-        for (key, title, width, alignment) in columns {
-            let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(key.rawValue))
-            column.title = title
-            column.width = width
-            column.minWidth = 60
-            column.headerCell.alignment = alignment
-            column.sortDescriptorPrototype = NSSortDescriptor(key: key.rawValue, ascending: true)
+    private static func title(of key: SortKey) -> String {
+        switch key {
+        case .name: "Name"
+        case .dateModified: "Date Modified"
+        case .dateCreated: "Date Created"
+        case .dateAdded: "Date Added"
+        case .kind: "Kind"
+        case .size: "Size"
+        case .fileExtension: "Extension"
+        }
+    }
+
+    private func addColumns(_ layout: ColumnLayout) {
+        for key in layout.order.compactMap(SortKey.init) {
+            let id = key.rawValue
+            let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(id))
+            column.title = Self.title(of: key)
+            // The name takes up what the others leave, which must not squeeze it out of sight.
+            column.minWidth = key == .name ? 200 : ColumnLayout.minimumWidth
+            column.width = layout.widths[id] ?? ColumnLayout.minimumWidth
+            column.isHidden = layout.hidden.contains(id)
+            column.headerCell.alignment = key == .size ? .right : .left
+            column.sortDescriptorPrototype = NSSortDescriptor(key: id, ascending: true)
             table.addTableColumn(column)
         }
+    }
+
+    private func makeTable() {
+        let layout = persists ? ColumnLayout.saved() : .default
+        addColumns(layout)
+        savedLayout = layout
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        menu.delegate = self
+        table.headerView?.menu = menu
         table.style = .inset
         table.rowSizeStyle = .custom
         // Finder's list view pitches rows 20 pt apart.
@@ -135,6 +160,69 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
         }
         table.target = self
         table.doubleAction = #selector(openClickedRow)
+    }
+
+    // MARK: - Columns
+
+    private var columnLayout: ColumnLayout {
+        let columns = table.tableColumns
+        return ColumnLayout(
+            order: columns.map(\.identifier.rawValue),
+            widths: Dictionary(uniqueKeysWithValues: columns.map { ($0.identifier.rawValue, Double($0.width)) }),
+            hidden: Set(columns.filter(\.isHidden).map(\.identifier.rawValue))
+        )
+    }
+
+    private func saveColumns() {
+        guard persists else { return }
+        let layout = columnLayout
+        guard layout != savedLayout else { return }
+        savedLayout = layout
+        layout.save()
+    }
+
+    func tableViewColumnDidMove(_ notification: Notification) {
+        saveColumns()
+    }
+
+    func tableViewColumnDidResize(_ notification: Notification) {
+        saveColumns()
+    }
+
+    /// The header's menu: the columns to show, and whether folders stay on top.
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        for key in ColumnLayout.default.order.compactMap(SortKey.init) {
+            let id = NSUserInterfaceItemIdentifier(key.rawValue)
+            guard let column = table.tableColumn(withIdentifier: id) else { continue }
+            let item = menu.addItem(
+                withTitle: Self.title(of: key), action: #selector(toggleColumn), keyEquivalent: ""
+            )
+            item.target = self
+            item.representedObject = column
+            item.state = column.isHidden ? .off : .on
+            item.isEnabled = key != .name
+        }
+        menu.addItem(.separator())
+        let folders = menu.addItem(
+            withTitle: "Keep Folders on Top", action: #selector(toggleFoldersFirst), keyEquivalent: ""
+        )
+        folders.target = self
+        folders.state = state.sort.foldersFirst ? .on : .off
+    }
+
+    @objc private func toggleColumn(_ sender: NSMenuItem) {
+        guard let column = sender.representedObject as? NSTableColumn else { return }
+        column.isHidden.toggle()
+        // Cells are only made for shown columns.
+        table.reloadData(
+            forRowIndexes: IndexSet(items.indices), columnIndexes: IndexSet(table.tableColumns.indices)
+        )
+        saveColumns()
+    }
+
+    @objc private func toggleFoldersFirst() {
+        state.sort.foldersFirst.toggle()
     }
 
     /// Brings the table in line with `state`, keeping selection and scroll within a folder.
@@ -311,12 +399,13 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
         cell.textField?.textColor = .secondaryLabelColor
         cell.textField?.alignment = key == .size ? .right : .left
         cell.textField?.stringValue = switch key {
-        case .dateModified: Formatters.dateModified(item)
+        case .dateModified: Formatters.date(item.dateModified)
+        case .dateCreated: Formatters.date(item.dateCreated)
+        case .dateAdded: Formatters.date(item.dateAdded)
+        case .fileExtension: item.fileExtension
         case .kind: item.kind
         case .size: Formatters.size(item)
         case .name: item.name
-        // No columns show these yet.
-        case .dateCreated, .dateAdded, .fileExtension: ""
         }
         return cell
     }

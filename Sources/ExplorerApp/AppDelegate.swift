@@ -40,7 +40,7 @@ import AppKit
     private func makeMainMenu() -> NSMenu {
         let windowMenu = makeWindowMenu()
         let menu = NSMenu()
-        for submenu in [makeAppMenu(), makeEditMenu(), windowMenu] {
+        for submenu in [makeAppMenu(), makeEditMenu(), makeViewMenu(), windowMenu] {
             let item = NSMenuItem()
             item.submenu = submenu
             menu.addItem(item)
@@ -61,6 +61,22 @@ import AppKit
         )
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit Explorer", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        return menu
+    }
+
+    /// No targets: the actions reach the browser window through the responder chain.
+    private func makeViewMenu() -> NSMenu {
+        let menu = NSMenu(title: "View")
+        let hidden = menu.addItem(
+            withTitle: "Show Hidden Files",
+            action: #selector(BrowserWindowController.toggleHiddenFiles), keyEquivalent: "."
+        )
+        hidden.keyEquivalentModifierMask = [.command, .shift]
+        let sidebar = menu.addItem(
+            withTitle: "Hide Sidebar",
+            action: #selector(BrowserWindowController.toggleSidebarPane), keyEquivalent: "s"
+        )
+        sidebar.keyEquivalentModifierMask = [.control, .command]
         return menu
     }
 

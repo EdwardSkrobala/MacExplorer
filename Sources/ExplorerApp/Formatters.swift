@@ -3,7 +3,7 @@ import Foundation
 
 /// Text of the table's metadata columns and the status bar.
 @MainActor enum Formatters {
-    private static let date: DateFormatter = {
+    private static let dates: DateFormatter = {
         let formatter = DateFormatter()
         formatter.dateStyle = .medium
         formatter.timeStyle = .short
@@ -17,8 +17,9 @@ import Foundation
         return formatter
     }()
 
-    static func dateModified(_ item: FileItem) -> String {
-        item.dateModified.map(date.string(from:)) ?? ""
+    /// Empty for a date that is unknown or still loading.
+    static func date(_ date: Date?) -> String {
+        date.map(dates.string(from:)) ?? ""
     }
 
     /// "--" for what has no size, empty while the metadata is still loading.

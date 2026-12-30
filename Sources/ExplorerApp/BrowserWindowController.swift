@@ -3,7 +3,7 @@ import ExplorerCore
 
 /// The window shell: tab strip, nav row, content (sidebar beside file table) and status bar,
 /// top to bottom.
-final class BrowserWindowController: NSWindowController, NSWindowDelegate {
+final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMenuItemValidation {
     private let tabStrip = TabStripView()
     private let content = NSBox()
     private let addressBar = AddressBarView()
@@ -21,7 +21,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
 
     init(start: URL, persists: Bool) {
         state = BrowserState(start: start, persists: persists)
-        fileTable = FileTableViewController(state: state)
+        fileTable = FileTableViewController(state: state, persists: persists)
         sidebar = SidebarViewController(persists: persists)
         split = SidebarSplit(sidebar: sidebar.view, content: fileTable.view, persists: persists)
         navBar = NavBarView(addressBar: addressBar)
@@ -131,6 +131,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
                 self?.statusBar.refreshFreeSpace()
             },
             .toggleSidebar: { [weak self] in self?.split.toggle() },
+            .toggleHiddenFiles: { [weak self] in self?.state.showHidden.toggle() },
         ]
         dispatcher.isAvailable = { [weak self] command in
             command != .openSelection || self?.fileTable.isFocused == true
@@ -150,6 +151,25 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             let isTextInput = window.firstResponder is NSText
             return dispatcher.handle(event, firstResponderIsTextInput: isTextInput) ? nil : event
         }
+    }
+
+    // MARK: - View menu
+
+    @objc func toggleHiddenFiles(_ sender: Any?) {
+        dispatcher.handlers[.toggleHiddenFiles]?()
+    }
+
+    @objc func toggleSidebarPane(_ sender: Any?) {
+        dispatcher.handlers[.toggleSidebar]?()
+    }
+
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        switch menuItem.action {
+        case #selector(toggleHiddenFiles): menuItem.state = state.showHidden ? .on : .off
+        case #selector(toggleSidebarPane): menuItem.title = split.isCollapsed ? "Show Sidebar" : "Hide Sidebar"
+        default: break
+        }
+        return true
     }
 
     func windowDidBecomeKey(_ notification: Notification) {
