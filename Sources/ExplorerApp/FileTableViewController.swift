@@ -166,12 +166,14 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
             table.reloadData()
             selectDefaultRow()
         } else {
-            // The user asked for a refresh, not for another selection.
-            if !isRefreshing { isSelectionUsers = false }
             let origin = scroll.contentView.bounds.origin
             table.reloadData()
             let rows = items.indices.filter { selected.contains(items[$0].url) }
             table.selectRowIndexes(IndexSet(rows), byExtendingSelection: false)
+            isSelectionUsers = SelectionOrigin.staysUsers(
+                isSelectionUsers, selected: selected, restored: Set(rows.map { items[$0].url }),
+                isRefresh: isRefreshing
+            )
             // The list may have become shorter than where we were.
             table.tile()
             let clip = scroll.contentView
