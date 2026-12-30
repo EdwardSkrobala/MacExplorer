@@ -501,12 +501,14 @@ struct FileOperationTests {
         #expect(result.errors.isEmpty)
         #expect(tree(to) == ["a", "b"])
         #expect(!source.exists)
-        #expect(result.undo?.steps.last == .recreateFolder(
-            URL(filePath: source.plainPath, directoryHint: .isDirectory)
-        ))
+        guard case let .restoreFromTrash(_, original) = result.undo?.steps.last else {
+            Issue.record("the emptied source was not trashed")
+            return
+        }
+        #expect(original.plainPath == source.plainPath)
     }
 
-    @Test func mergeRemovesEmptiedFoldersWithoutTheTrash() async throws {
+    @Test func mergeTrashesEveryEmptiedFolder() async throws {
         defer { tmp.remove() }
         _ = try file("from/folder/sub/a")
         _ = try dir("to/folder/sub")
@@ -519,7 +521,7 @@ struct FileOperationTests {
         #expect(tree(from).isEmpty)
         let steps = result.undo?.steps ?? []
         #expect(steps.count == 3)
-        #expect(!steps.contains { if case .restoreFromTrash = $0 { true } else { false } })
+        #expect(steps.filter { if case .restoreFromTrash = $0 { true } else { false } }.count == 2)
     }
 
     @Test func mergeIntoKeepsASourceWithSkippedItems() async throws {

@@ -54,8 +54,19 @@ public enum UndoStep: Sendable, Equatable {
     case trashCreated(URL)
     case restoreFromTrash(trashURL: URL, original: URL)
     case renameBack(from: URL, to: URL)
-    /// A folder that was removed because it had been emptied; reverting makes it again.
-    case recreateFolder(URL)
+    /// A folder that was removed, for want of a Trash, because it had been emptied; reverting
+    /// makes it again as it was.
+    case recreateFolder(URL, FolderAttributes)
+}
+
+/// What a removed folder had, to give to the one made in its place. Owner and ACL are not kept.
+public struct FolderAttributes: Sendable, Equatable {
+    var mode: Int?
+    /// Only the flags an owner may set.
+    var flags: UInt32 = 0
+    var created: Date?
+    var modified: Date?
+    var extended: [String: Data] = [:]
 }
 
 public struct UndoRecord: Sendable, Equatable {
@@ -76,6 +87,9 @@ public struct OperationResult: Sendable {
     /// The items that were skipped over an error.
     public let errors: [OperationError]
     public let cancelled: Bool
+    /// The operation that would do again exactly what `undo` reverts: narrowed to the items that
+    /// were done if the run fell short, nil if that cannot be told apart.
+    let redo: FileOperation?
 }
 
 final class CancelFlag: Sendable {

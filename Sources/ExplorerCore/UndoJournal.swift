@@ -4,12 +4,17 @@ import Foundation
 ///
 /// Undo reverts a group's steps from last to first and stops at the first that fails. Such a group,
 /// like a cancelled one, is left part undone: it is dropped, neither to be undone again nor redone,
-/// and the result says what failed. Redo runs the original operation again.
+/// and the result says what failed.
 ///
-/// One undo or redo runs at a time; while it does, another does nothing.
+/// Redo does again only what undo reverted: after a run that fell short it repeats the operation for
+/// the items that were done, and where those cannot be told apart (a merge, a folder done in part)
+/// the group can be undone but not redone.
+///
+/// Nothing is undone or redone while an operation started by `perform`, or another undo or redo,
+/// is still running. Operations must therefore be started with `perform`, not on the queue.
 public actor UndoJournal {
     private struct Group {
-        let operation: FileOperation
+        let redo: FileOperation?
         let record: UndoRecord
     }
 
@@ -18,13 +23,17 @@ public actor UndoJournal {
     private var undoable: [Group] = []
     private var redoable: [Group] = []
     private var isBusy = false
+    /// Operations started and not yet recorded.
+    private var running = 0
     /// How many new actions there have been, to see one arriving during an undo.
     private var pushes = 0
 
     public init() {}
 
-    public var canUndo: Bool { !isBusy && !undoable.isEmpty }
-    public var canRedo: Bool { !isBusy && !redoable.isEmpty }
+    private var isIdle: Bool { !isBusy && running == 0 }
+
+    public var canUndo: Bool { isIdle && !undoable.isEmpty }
+    public var canRedo: Bool { isIdle && !redoable.isEmpty }
 
     public var undoTitle: String? {
         canUndo ? undoable.last.map { "Undo \($0.record.title)" } : nil
@@ -34,13 +43,28 @@ public actor UndoJournal {
         canRedo ? redoable.last.map { "Redo \($0.record.title)" } : nil
     }
 
-    /// Takes the outcome of a new action: `record` is its `OperationResult.undo`. A nil record,
-    /// as after a permanent delete, changes nothing.
-    public func push(_ record: UndoRecord?, of operation: FileOperation) {
+    /// Runs a new action and records what it did. `started` gets the handle, for progress and
+    /// cancelling. A run that changes nothing reversible, such as a permanent delete, leaves the
+    /// stacks as they are.
+    @discardableResult
+    public func perform(
+        _ operation: FileOperation, using queue: FileOperationQueue,
+        conflicts: @escaping ConflictResolver, errors: @escaping ErrorResolver,
+        started: (@Sendable (OperationHandle) -> Void)? = nil
+    ) async -> OperationResult {
+        running += 1
+        defer { running -= 1 }
+        let result = await finish(await queue.run(operation, conflicts: conflicts, errors: errors), started)
+        push(result.undo, redoing: result.redo)
+        return result
+    }
+
+    /// Adds a new action's group. A nil record changes nothing.
+    func push(_ record: UndoRecord?, redoing operation: FileOperation?) {
         guard let record else { return }
         pushes += 1
         redoable.removeAll()
-        add(Group(operation: operation, record: record))
+        add(Group(redo: operation, record: record))
     }
 
     /// Nil if there is nothing to undo. `started` gets the handle, for progress and cancelling.
@@ -48,12 +72,14 @@ public actor UndoJournal {
     public func undo(
         using queue: FileOperationQueue, started: (@Sendable (OperationHandle) -> Void)? = nil
     ) async -> OperationResult? {
-        guard !isBusy, let group = undoable.popLast() else { return nil }
+        guard isIdle, let group = undoable.popLast() else { return nil }
         isBusy = true
         defer { isBusy = false }
         let before = pushes
         let result = await finish(await queue.revert(group.record), started)
-        if result.errors.isEmpty, !result.cancelled, pushes == before { redoable.append(group) }
+        if result.errors.isEmpty, !result.cancelled, pushes == before, group.redo != nil {
+            redoable.append(group)
+        }
         return result
     }
 
@@ -62,12 +88,13 @@ public actor UndoJournal {
         using queue: FileOperationQueue, conflicts: @escaping ConflictResolver, errors: @escaping ErrorResolver,
         started: (@Sendable (OperationHandle) -> Void)? = nil
     ) async -> OperationResult? {
-        guard !isBusy, let group = redoable.popLast() else { return nil }
+        guard isIdle, let group = redoable.last, let operation = group.redo else { return nil }
+        redoable.removeLast()
         isBusy = true
         defer { isBusy = false }
-        let handle = await queue.run(group.operation, conflicts: conflicts, errors: errors)
+        let handle = await queue.run(operation, conflicts: conflicts, errors: errors)
         let result = await finish(handle, started)
-        if let record = result.undo { add(Group(operation: group.operation, record: record)) }
+        if let record = result.undo { add(Group(redo: result.redo, record: record)) }
         return result
     }
 

@@ -61,6 +61,8 @@ struct EngineHooks: Sendable {
     var willRemovePackage: (@Sendable (_ source: URL) -> Void)?
     /// The incomplete copy of a cancelled folder has gone to the Trash.
     var didTrashPartialCopy: (@Sendable (_ trashURL: URL) -> Void)?
+    /// Makes every volume behave as one without a Trash.
+    var hasNoTrash = false
 }
 
 /// Copies block their thread for long, which the cooperative pool is not made for.

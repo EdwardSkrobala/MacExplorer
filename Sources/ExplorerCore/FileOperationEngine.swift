@@ -24,6 +24,11 @@ final class FileOperationEngine {
     private var skipAllErrors = false
     /// Packages whose source could be removed only in part, so whose copy must be kept.
     private var partialRemovals = 0
+    /// The operation's own items that were done, and whether any was done only in part.
+    private var finished: [URL] = []
+    private var partlyDone = false
+    /// Folders made again by a revert, whose attributes go on once their contents are back.
+    private var recreated: [(path: String, attributes: FolderAttributes)] = []
 
     private var totalBytes: Int64 = 0
     private var totalItems = 0
@@ -63,17 +68,45 @@ final class FileOperationEngine {
             }
         } catch {
             // Only cancellation gets this far; what was done is recorded.
-            return result(title: operation.title, cancelled: true)
+            return result(title: operation.title, cancelled: true, redo: narrowed(operation))
         }
         report(force: true)
-        return result(title: operation.title, cancelled: false)
+        return result(
+            title: operation.title, cancelled: false, redo: errors.isEmpty ? operation : narrowed(operation)
+        )
     }
 
-    private func result(title: String, cancelled: Bool) -> OperationResult {
+    private func result(title: String, cancelled: Bool, redo: FileOperation? = nil) -> OperationResult {
         OperationResult(
             created: created, undo: steps.isEmpty ? nil : UndoRecord(title: title, steps: steps),
-            errors: errors, cancelled: cancelled
+            errors: errors, cancelled: cancelled, redo: redo
         )
+    }
+
+    /// Runs the work on one of the operation's own items, noting how much of it got done.
+    private func item(_ url: URL, _ work: () async throws -> Bool) async rethrows {
+        let mark = steps.count
+        var done = false
+        defer {
+            if steps.count > mark {
+                if done { finished.append(url) } else { partlyDone = true }
+            }
+        }
+        done = try await work()
+    }
+
+    /// `operation`, which fell short, cut down to what it did.
+    private func narrowed(_ operation: FileOperation) -> FileOperation? {
+        let some = partlyDone || finished.isEmpty ? nil : finished
+        return switch operation {
+        case let .copy(_, folder): some.map { .copy($0, to: folder) }
+        case let .move(_, folder): some.map { .move($0, to: folder) }
+        case .trash: some.map { .trash($0) }
+        case .duplicate: some.map { .duplicate($0) }
+        // One item, done whole or not at all.
+        case .createFolder, .createFile, .rename: operation
+        case .mergeInto, .deletePermanently: nil
+        }
     }
 
     // MARK: - Undo
@@ -92,6 +125,16 @@ final class FileOperationEngine {
         } catch {
             // A failure cancels too, and is told apart by its entry in `errors`.
             cancelled = errors.isEmpty
+        }
+        // Innermost first, as an outer folder's permissions could bar the way.
+        for folder in recreated.reversed() {
+            do {
+                try folder.attributes.apply(to: folder.path)
+            } catch {
+                errors.append(OperationError(
+                    url: FS.url(folder.path, isDirectory: true), message: error.localizedDescription
+                ))
+            }
         }
         report(force: true)
         return result(title: record.title, cancelled: cancelled)
@@ -130,11 +173,15 @@ final class FileOperationEngine {
             _ = try await attempt(path) { try renameItem(path, to: FS.name(FS.path(to))) }
             steps.removeSubrange(mark...)
             finishItem(bytes: 0)
-        case let .recreateFolder(url):
+        case let .recreateFolder(url, attributes):
             let path = FS.path(url)
             currentName = FS.name(path)
             _ = try await attempt(path) {
-                guard let info = FS.info(path) else { return try FS.makeDirectory(path) }
+                guard let info = FS.info(path) else {
+                    try FS.makeDirectory(path)
+                    recreated.append((path, attributes))
+                    return
+                }
                 guard FS.isDirectory(info) else { throw FS.Failure.posix(EEXIST) }
             }
             finishItem(bytes: 0)
@@ -282,7 +329,7 @@ final class FileOperationEngine {
             }
         }
 
-        for path in paths {
+        for (url, path) in zip(sources, paths) {
             guard let parentInfo = try await attempt(path, { () -> stat? in
                 let info = try FS.existingInfo(path)
                 if FS.isDirectory(info), FS.contains(info, path: destination) {
@@ -298,7 +345,9 @@ final class FileOperationEngine {
                 }
                 name = uniqueName(for: path, in: destination, style: .copySuffix)
             }
-            _ = try await place(path, into: destination, as: name, mode: mode, records: true)
+            try await item(url) {
+                try await place(path, into: destination, as: name, mode: mode, records: true)
+            }
         }
     }
 
@@ -439,6 +488,7 @@ final class FileOperationEngine {
     private func moveToTrash(_ path: String) throws -> URL {
         let info = try FS.existingInfo(path)
         let url = FS.url(path, isDirectory: FS.isDirectory(info))
+        if hooks.hasNoTrash { throw CocoaError(.featureUnsupported) }
         var trashed: NSURL?
         try FileManager.default.trashItem(at: url, resultingItemURL: &trashed)
         guard let trashed = trashed as URL? else { throw FS.Failure("The Trash did not report where the item went.") }
@@ -453,6 +503,8 @@ final class FileOperationEngine {
         if mode == .move, FS.info(source)?.st_dev == FS.info(target)?.st_dev {
             totalItems += names.count - 1
         }
+        // Read before the folder is emptied, in case it has to be made again.
+        let attributes = mode == .move ? FolderAttributes(reading: source) : FolderAttributes()
         var complete = true
         for name in names {
             // Finder's own bookkeeping is not worth a question.
@@ -465,19 +517,23 @@ final class FileOperationEngine {
             }
         }
         if mode == .move, complete {
-            guard try await attempt(source, { try removeEmptied(source) }) != nil else { return false }
+            guard try await attempt(source, { try removeEmptied(source, attributes) }) != nil else { return false }
         }
         return complete
     }
 
-    /// Removes a folder a merge has emptied. Only `rmdir`, so that anything that turned up in it
-    /// stays; one still holding the `.DS_Store` that was left behind goes to the Trash.
-    private func removeEmptied(_ folder: String) throws {
-        if try FS.children(folder) == [".DS_Store"] {
+    /// Puts a folder a merge has emptied in the Trash, so that undo gets that very folder back.
+    /// Anything that turned up in it keeps it where it is. Without a Trash it is removed with
+    /// `rmdir`, and its attributes are recorded to make it again.
+    private func removeEmptied(_ folder: String, _ attributes: FolderAttributes) throws {
+        let names = try FS.children(folder)
+        // A `.DS_Store` that was left behind goes with the folder.
+        guard names.allSatisfy({ $0 == ".DS_Store" }) else { throw FS.Failure.posix(ENOTEMPTY) }
+        do {
             try moveToTrash(folder)
-        } else {
+        } catch let error as CocoaError where error.code == .featureUnsupported && names.isEmpty {
             try FS.removeEmptyDirectory(folder)
-            steps.append(.recreateFolder(FS.url(folder, isDirectory: true)))
+            steps.append(.recreateFolder(FS.url(folder, isDirectory: true), attributes))
         }
     }
 
@@ -517,7 +573,7 @@ final class FileOperationEngine {
             let complete = try await fillFolder(source, names: names, into: target, mode: mode)
             // The copy's own step covers everything in it.
             if mode == .copy, records { steps.removeSubrange((folderStep + 1)...) }
-            if mode == .move, partialRemovals > partialBefore {
+            if records, mode == .move, partialRemovals > partialBefore {
                 // Trashing the folder would take the only whole copy of what is in it.
                 steps.remove(at: folderStep)
             } else if mode == .move, complete {
@@ -543,7 +599,7 @@ final class FileOperationEngine {
                 // What did arrive still gets the folder's attributes.
                 try? FS.copyAttributes(from: source, to: target)
                 if mode == .copy, records { steps.removeSubrange((folderStep + 1)...) }
-                if mode == .move, partialRemovals > partialBefore { steps.remove(at: folderStep) }
+                if records, mode == .move, partialRemovals > partialBefore { steps.remove(at: folderStep) }
             }
             throw error
         }
@@ -807,10 +863,11 @@ final class FileOperationEngine {
 
     private func trash(_ items: [URL]) async throws {
         totalItems = items.count
-        for path in items.map(FS.path) {
+        for url in items {
+            let path = FS.path(url)
             currentName = FS.name(path)
             report()
-            _ = try await attempt(path) { try moveToTrash(path) }
+            try await item(url) { try await attempt(path, { try moveToTrash(path) }) != nil }
             finishItem(bytes: 0)
         }
     }
@@ -927,10 +984,10 @@ final class FileOperationEngine {
             totalItems += size.items
             totalBytes += size.bytes
         }
-        for path in paths {
+        for (url, path) in zip(items, paths) {
             let folder = FS.parent(path)
             let name = uniqueName(for: path, in: folder, style: .copySuffix)
-            _ = try await place(path, into: folder, as: name, mode: .copy, records: true)
+            try await item(url) { try await place(path, into: folder, as: name, mode: .copy, records: true) }
         }
     }
 

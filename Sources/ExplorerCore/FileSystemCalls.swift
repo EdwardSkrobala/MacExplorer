@@ -112,3 +112,45 @@ enum FileSystem {
         }
     }
 }
+
+extension FolderAttributes {
+    /// The names the system keeps to itself and may refuse to have set.
+    private static let systemNames: Set<String> = ["com.apple.provenance", "com.apple.macl"]
+
+    /// What can be read of the folder at `path`.
+    init(reading path: String) {
+        let attributes = try? FileManager.default.attributesOfItem(atPath: path)
+        mode = attributes?[.posixPermissions] as? Int
+        created = attributes?[.creationDate] as? Date
+        modified = attributes?[.modificationDate] as? Date
+        flags = (FileSystem.info(path)?.st_flags ?? 0) & UInt32(UF_SETTABLE)
+
+        let listSize = listxattr(path, nil, 0, XATTR_NOFOLLOW)
+        guard listSize > 0 else { return }
+        var list = [CChar](repeating: 0, count: listSize)
+        let listed = listxattr(path, &list, listSize, XATTR_NOFOLLOW)
+        guard listed > 0 else { return }
+        for bytes in list.prefix(listed).split(separator: 0) {
+            let name = String(decoding: bytes.map { UInt8(bitPattern: $0) }, as: UTF8.self)
+            let size = getxattr(path, name, nil, 0, 0, XATTR_NOFOLLOW)
+            guard size >= 0 else { continue }
+            var value = Data(count: size)
+            let read = value.withUnsafeMutableBytes { getxattr(path, name, $0.baseAddress, size, 0, XATTR_NOFOLLOW) }
+            if read == size { extended[name] = value }
+        }
+    }
+
+    /// Flags and permissions go last: they can forbid the rest.
+    func apply(to path: String) throws {
+        for (name, value) in extended {
+            let code = value.withUnsafeBytes { setxattr(path, name, $0.baseAddress, value.count, 0, XATTR_NOFOLLOW) }
+            if code != 0, !Self.systemNames.contains(name) { throw FileSystem.Failure.posix() }
+        }
+        var attributes: [FileAttributeKey: Any] = [:]
+        attributes[.creationDate] = created
+        attributes[.modificationDate] = modified
+        attributes[.posixPermissions] = mode
+        try FileManager.default.setAttributes(attributes, ofItemAtPath: path)
+        if flags != 0, lchflags(path, flags) != 0 { throw FileSystem.Failure.posix() }
+    }
+}

@@ -40,10 +40,14 @@ private final class Sandbox {
     }
 
     @discardableResult
-    func run(_ operation: FileOperation, conflict: ConflictChoice = .skip) async -> OperationResult {
-        let result = await Answers(conflict: conflict).run(operation, on: queue)
+    func run(
+        _ operation: FileOperation, conflict: ConflictChoice = .skip, error: ErrorChoice = .skip
+    ) async -> OperationResult {
+
+        let result = await journal.perform(
+            operation, using: queue, conflicts: { _ in (conflict, false) }, errors: { _ in (error, false) }
+        )
         results.append(result)
-        await journal.push(result.undo, of: operation)
         return result
     }
 
@@ -235,10 +239,10 @@ struct UndoJournalTests {
         let file = try box.file("file")
         let operation = FileOperation.createFolder(in: box.tmp.url, name: nil)
 
-        await box.journal.push(UndoRecord(title: "T", steps: [.recreateFolder(existing)]), of: operation)
+        await box.journal.push(UndoRecord(title: "T", steps: [.recreateFolder(existing, FolderAttributes())]), redoing: operation)
         #expect(await box.undo()?.errors.isEmpty == true)
 
-        await box.journal.push(UndoRecord(title: "T", steps: [.recreateFolder(file)]), of: operation)
+        await box.journal.push(UndoRecord(title: "T", steps: [.recreateFolder(file, FolderAttributes())]), redoing: operation)
         #expect(await box.undo()?.errors.count == 1)
         #expect(file.text == "x")
     }
@@ -272,8 +276,8 @@ struct UndoJournalTests {
         let folder = try box.dir("folder")
         for number in 0...100 {
             await box.journal.push(
-                UndoRecord(title: "\(number)", steps: [.recreateFolder(folder)]),
-                of: .createFolder(in: box.tmp.url, name: nil)
+                UndoRecord(title: "\(number)", steps: [.recreateFolder(folder, FolderAttributes())]),
+                redoing: .createFolder(in: box.tmp.url, name: nil)
             )
         }
 
@@ -285,4 +289,174 @@ struct UndoJournalTests {
 
         #expect(titles == (1...100).reversed().map { "Undo \($0)" })
     }
+
+    // MARK: Redo after a partial original
+
+    enum Partial: CaseIterable { case trash, move, copy, duplicate }
+
+    @Test(arguments: Partial.allCases, [ErrorChoice.skip, .cancel])
+    func redoDoesOnlyWhatWasUndone(_ kind: Partial, choice: ErrorChoice) async throws {
+        let box = try Sandbox()
+        defer { box.remove() }
+        let t = box.tag
+        let a = try box.file("from/a-\(t)")
+        let missing = box.at("from/b-\(t)")
+        let c = try box.file("from/c-\(t)")
+        let to = try box.dir("to")
+        let sources = [a, missing, c]
+        let operation: FileOperation = switch kind {
+        case .trash: .trash(sources)
+        case .move: .move(sources, to: to)
+        case .copy: .copy(sources, to: to)
+        case .duplicate: .duplicate(sources)
+        }
+        let before = box.state()
+
+        let done = await box.run(operation, error: choice)
+        #expect(done.errors.count == 1)
+        #expect(done.cancelled == (choice == .cancel))
+        let after = box.state()
+        await box.undo()
+        #expect(box.state() == before)
+        // What failed would work now, and must still be left alone.
+        try write("late", to: missing)
+        await box.redo()
+
+        #expect(box.state() == (after + ["from/b-\(t)=late"]).sorted { $0.prefix { $0 != "=" } < $1.prefix { $0 != "=" } })
+    }
+
+    @Test(arguments: [true, false])
+    func aPartlyDoneFolderCanBeUndoneButNotRedone(merging: Bool) async throws {
+        let box = try Sandbox()
+        defer { box.remove() }
+        let t = box.tag
+        try box.file("from/folder-\(t)/a")
+        let locked = try box.file("from/folder-\(t)/b")
+        try box.dir("to/folder-\(t)")
+        #expect(chflags(locked.plainPath, UInt32(UF_IMMUTABLE)) == 0)
+        defer { chflags(locked.plainPath, 0) }
+        let folder = box.at("from/folder-\(t)")
+        let before = box.state()
+
+        let done = await box.run(
+            merging ? .mergeInto(source: folder, target: box.at("to/folder-\(t)")) : .move([folder], to: box.at("to"))
+        )
+        #expect(done.errors.count == 1)
+        #expect(await box.undo()?.errors.isEmpty == true)
+
+        #expect(box.state() == before)
+        #expect(await !box.journal.canRedo)
+        #expect(await box.redo() == nil)
+    }
+
+    // MARK: Operations in flight
+
+    @Test func nothingIsUndoneWhileAnOperationRuns() async throws {
+        let box = try Sandbox()
+        defer { box.remove() }
+        let t = box.tag
+        let folder = box.at("folder-\(t)")
+        await box.run(.createFolder(in: box.tmp.url, name: "folder-\(t)"))
+        let a = try box.file("from/a-\(t)", "new")
+        try box.file("folder-\(t)/a-\(t)", "old")
+        let (asked, askedContinuation) = AsyncStream.makeStream(of: Void.self)
+        let (answer, answerContinuation) = AsyncStream.makeStream(of: Void.self)
+        let journal = box.journal
+        let queue = box.queue
+        let move = Task {
+            await journal.perform(.move([a], to: folder), using: queue, conflicts: { _ in
+                askedContinuation.yield()
+                for await _ in answer { break }
+                return (.keepBoth, false)
+            }, errors: { _ in (.skip, false) })
+        }
+        for await _ in asked { break }
+
+        #expect(await !journal.canUndo)
+        #expect(await journal.undoTitle == nil)
+        #expect(await box.undo() == nil)
+        #expect(folder.exists)
+
+        answerContinuation.yield()
+        _ = await move.value
+        #expect(await journal.undoTitle == "Undo Move")
+    }
+
+    @Test func anOperationThatLeavesNoRecordStillEnds() async throws {
+        let box = try Sandbox()
+        defer { box.remove() }
+        await box.run(.createFolder(in: box.tmp.url, name: "one-\(box.tag)"))
+
+        await box.run(.trash([box.at("missing")]))
+
+        #expect(await box.journal.canUndo)
+    }
+
+    // MARK: A merged folder comes back as it was
+
+    @Test func withoutATrashAMergedFolderIsMadeAgainAsItWas() async throws {
+        let box = try Sandbox()
+        defer { box.remove() }
+        let source = try box.dir("source")
+        try box.file("source/sub/a")
+        try box.dir("target/sub")
+        try dress(source.appending(path: "sub"))
+        try dress(source)
+        try FileManager.default.setAttributes([.modificationDate: dressedDate], ofItemAtPath: source.plainPath)
+        var hooks = EngineHooks()
+        hooks.hasNoTrash = true
+        let queue = FileOperationQueue(allowClone: true, hooks: hooks)
+        let before = box.state()
+
+        let done = await box.journal.perform(
+            .mergeInto(source: source, target: box.at("target")), using: queue,
+            conflicts: { _ in (.skip, false) }, errors: { _ in (.skip, false) }
+        )
+        #expect(done.errors.isEmpty)
+        #expect(!source.exists)
+        let undone = await box.journal.undo(using: queue)
+
+        #expect(undone?.errors.map(\.message) == [])
+        #expect(box.state() == before)
+        try expectDressed(source)
+        try expectDressed(source.appending(path: "sub"))
+        let attributes = try FileManager.default.attributesOfItem(atPath: source.plainPath)
+        #expect(attributes[.modificationDate] as? Date == dressedDate)
+    }
+
+    @Test func undoOfAMergeBringsBackTheSourceFolderItself() async throws {
+        let box = try Sandbox()
+        defer { box.remove() }
+        let source = try box.dir("source-\(box.tag)")
+        try box.file("source-\(box.tag)/a")
+        let target = try box.dir("target")
+        try dress(source)
+        let inode = FileSystem.info(source.plainPath)?.st_ino
+
+        await box.run(.mergeInto(source: source, target: target))
+        #expect(!source.exists)
+        #expect(await box.undo()?.errors.isEmpty == true)
+
+        #expect(FileSystem.info(source.plainPath)?.st_ino == inode)
+        try expectDressed(source)
+    }
+}
+
+private let dressedDate = Date(timeIntervalSince1970: 1_000_000)
+
+/// Gives a folder attributes that a fresh one does not have.
+private func dress(_ folder: URL) throws {
+    #expect(setxattr(folder.plainPath, "test.folder", "v", 1, 0, 0) == 0)
+    try FileManager.default.setAttributes(
+        [.posixPermissions: 0o700, .creationDate: dressedDate], ofItemAtPath: folder.plainPath
+    )
+    #expect(chflags(folder.plainPath, UInt32(UF_HIDDEN)) == 0)
+}
+
+private func expectDressed(_ folder: URL) throws {
+    let attributes = try FileManager.default.attributesOfItem(atPath: folder.plainPath)
+    #expect(attributes[.posixPermissions] as? Int == 0o700)
+    #expect(attributes[.creationDate] as? Date == dressedDate)
+    #expect(getxattr(folder.plainPath, "test.folder", nil, 0, 0, 0) == 1)
+    #expect((FileSystem.info(folder.plainPath)?.st_flags ?? 0) & UInt32(UF_HIDDEN) != 0)
 }

@@ -114,7 +114,9 @@ struct CrossVolumeMoveTests {
         let queue = FileOperationQueue()
         let journal = UndoJournal()
         let operation = FileOperation.move([folder], to: disk.url)
-        await journal.push(await Answers().run(operation, on: queue).undo, of: operation)
+        await journal.perform(
+            operation, using: queue, conflicts: { _ in (.skip, false) }, errors: { _ in (.skip, false) }
+        )
         let moved = disk.url.appending(path: "folder")
 
         let undone = await journal.undo(using: queue)
@@ -128,6 +130,34 @@ struct CrossVolumeMoveTests {
         #expect(redone?.errors.isEmpty == true)
         #expect(!folder.exists)
         #expect(tree(moved) == expected)
+    }
+
+    @Test func aPackagePartlyRemovedDuringUndoIsReported() async throws {
+        let disk = try DiskImage()
+        defer { disk.remove() }
+        let tmp = try TempDir()
+        defer { tmp.remove() }
+        let folder = try tmp.dir("folder")
+        try tmp.dir("folder/Tool.app")
+        try tmp.file("folder/Tool.app/b", bytes: 20)
+        let moved = disk.url.appending(path: "folder")
+        let locked = moved.appending(path: "Tool.app/b").plainPath
+        defer { chflags(locked, 0) }
+        let queue = FileOperationQueue(allowClone: true, hooks: EngineHooks(willRemovePackage: { source in
+            if source.plainPath.hasPrefix(moved.plainPath) { chflags(locked, UInt32(UF_IMMUTABLE)) }
+        }))
+        let journal = UndoJournal()
+        await journal.perform(
+            .move([folder], to: disk.url), using: queue,
+            conflicts: { _ in (.skip, false) }, errors: { _ in (.skip, false) }
+        )
+
+        let undone = await journal.undo(using: queue)
+
+        #expect(undone?.errors.count == 1)
+        #expect(tree(folder) == ["Tool.app", "Tool.app/b"])
+        #expect(FileSystem.info(locked) != nil)
+        #expect(await !journal.canRedo)
     }
 
     @Test func cancelMidFileKeepsTheSource() async throws {
