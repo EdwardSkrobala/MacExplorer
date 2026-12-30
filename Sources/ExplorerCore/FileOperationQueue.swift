@@ -1,0 +1,56 @@
+import Foundation
+
+/// Runs file operations off the main thread. Operations run independently of each other.
+public actor FileOperationQueue {
+    private let allowClone: Bool
+    private let hooks: EngineHooks
+    private let executor = BlockingExecutor()
+
+    public init() {
+        self.init(allowClone: true)
+    }
+
+    /// For tests.
+    init(allowClone: Bool, hooks: EngineHooks = EngineHooks()) {
+        self.allowClone = allowClone
+        self.hooks = hooks
+    }
+
+    public func run(
+        _ operation: FileOperation, conflicts: @escaping ConflictResolver, errors: @escaping ErrorResolver
+    ) -> OperationHandle {
+        let flag = CancelFlag()
+        let (progress, continuation) = AsyncStream.makeStream(
+            of: OperationProgress.self, bufferingPolicy: .bufferingNewest(1)
+        )
+        let allowClone = allowClone
+        let hooks = hooks
+        let task = Task(executorPreference: executor) { () -> OperationResult in
+            let engine = FileOperationEngine(
+                flag: flag, progress: continuation, conflicts: conflicts, errors: errors,
+                allowClone: allowClone, hooks: hooks
+            )
+            defer { continuation.finish() }
+            return await engine.run(operation)
+        }
+        return OperationHandle(progress: progress, flag: flag, task: task)
+    }
+}
+
+/// Points where tests step in, for instance to cancel at a known moment.
+struct EngineHooks: Sendable {
+    /// Bytes of the current file copied so far.
+    var didCopyChunk: (@Sendable (_ bytes: Int64, _ cancel: () -> Void) -> Void)?
+    /// A file, symlink or package has been transferred.
+    var didTransferItem: (@Sendable (_ source: URL, _ cancel: () -> Void) -> Void)?
+}
+
+/// Copies block their thread for long, which the cooperative pool is not made for.
+private final class BlockingExecutor: TaskExecutor {
+    private let queue = DispatchQueue(label: "FileOperationQueue", qos: .userInitiated, attributes: .concurrent)
+
+    func enqueue(_ job: consuming ExecutorJob) {
+        let job = UnownedJob(job)
+        queue.async { job.runSynchronously(on: self.asUnownedTaskExecutor()) }
+    }
+}

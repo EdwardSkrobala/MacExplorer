@@ -1,0 +1,780 @@
+import Foundation
+
+private typealias FS = FileSystem
+
+/// The work of one operation. Used by a single task.
+///
+/// No item of the user's is ever removed here except: by `deletePermanently`, and by a move
+/// across volumes once the item's copy is in place and verified. A copy is made under a temporary
+/// name and renamed into place, so no partial item appears under a real name.
+final class FileOperationEngine {
+    private enum Mode { case copy, move }
+
+    private let flag: CancelFlag
+    private let progress: AsyncStream<OperationProgress>.Continuation
+    private let conflicts: ConflictResolver
+    private let errorResolver: ErrorResolver
+    private let allowClone: Bool
+    private let hooks: EngineHooks
+
+    private var steps: [UndoStep] = []
+    private var created: [URL] = []
+    private var errors: [OperationError] = []
+    private var stickyChoice: ConflictChoice?
+
+    private var totalBytes: Int64 = 0
+    private var totalItems = 0
+    private var doneBytes: Int64 = 0
+    private var doneItems = 0
+    private var reportedBytes: Int64 = 0
+    private var currentName = ""
+    private let start = ContinuousClock.now
+    private var lastReport: ContinuousClock.Instant?
+
+    init(
+        flag: CancelFlag, progress: AsyncStream<OperationProgress>.Continuation,
+        conflicts: @escaping ConflictResolver, errors: @escaping ErrorResolver,
+        allowClone: Bool, hooks: EngineHooks
+    ) {
+        self.flag = flag
+        self.progress = progress
+        self.conflicts = conflicts
+        self.errorResolver = errors
+        self.allowClone = allowClone
+        self.hooks = hooks
+    }
+
+    func run(_ operation: FileOperation) async -> OperationResult {
+        do {
+            switch operation {
+            case let .copy(sources, folder): try await transfer(sources, to: folder, mode: .copy)
+            case let .move(sources, folder): try await transfer(sources, to: folder, mode: .move)
+            case let .trash(items): try await trash(items)
+            case let .deletePermanently(items): try await delete(items)
+            case let .createFolder(folder, name): try await createFolder(in: folder, name: name)
+            case let .createFile(folder, name, template):
+                try await createFile(in: folder, name: name, template: template)
+            case let .rename(item, newName): try await rename(item, to: newName)
+            case let .duplicate(items): try await duplicate(items)
+            case let .mergeInto(source, target): try await merge(source, into: target)
+            }
+        } catch {
+            // Only cancellation gets this far; what was done is recorded.
+            return result(title: operation.title, cancelled: true)
+        }
+        report(force: true)
+        return result(title: operation.title, cancelled: false)
+    }
+
+    private func result(title: String, cancelled: Bool) -> OperationResult {
+        OperationResult(
+            created: created, undo: steps.isEmpty ? nil : UndoRecord(title: title, steps: steps),
+            errors: errors, cancelled: cancelled
+        )
+    }
+
+    // MARK: - Cancellation, errors, progress
+
+    private func checkCancelled() throws {
+        if flag.isSet { throw CancellationError() }
+    }
+
+    /// Runs `body`, asking what to do while it fails. Nil if the item was skipped.
+    private func attempt<T>(_ path: String, _ body: () throws -> T) async throws -> T? {
+        while true {
+            try checkCancelled()
+            do {
+                return try body()
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                let failure = OperationError(
+                    url: FS.url(path, isDirectory: FS.info(path).map(FS.isDirectory) ?? false),
+                    message: error.localizedDescription
+                )
+                switch await errorResolver(failure) {
+                case .retry:
+                    continue
+                case .skip:
+                    errors.append(failure)
+                    return nil
+                case .cancel:
+                    errors.append(failure)
+                    flag.set()
+                    throw CancellationError()
+                }
+            }
+        }
+    }
+
+    private func report(current bytes: Int64 = 0, force: Bool = false) {
+        let now = ContinuousClock.now
+        if !force, let lastReport, now - lastReport < .milliseconds(50) { return }
+        lastReport = now
+        reportedBytes = max(reportedBytes, min(doneBytes + bytes, totalBytes))
+
+        let elapsed = (now - start) / .seconds(1)
+        let fraction = totalBytes > 0
+            ? Double(reportedBytes) / Double(totalBytes)
+            : totalItems > 0 ? Double(doneItems) / Double(totalItems) : 0
+        let eta = fraction > 0 && elapsed > 0.5 ? elapsed * (1 - min(fraction, 1)) / fraction : nil
+        progress.yield(OperationProgress(
+            completedBytes: reportedBytes, totalBytes: totalBytes,
+            completedItems: min(doneItems, totalItems), totalItems: totalItems,
+            currentName: currentName, eta: eta
+        ))
+    }
+
+    private func finishItem(bytes: Int64) {
+        doneItems += 1
+        doneBytes += bytes
+        report(force: doneItems == totalItems)
+    }
+
+    /// Items and bytes below `path`, counted as the transfer counts them.
+    private func measure(_ path: String) throws -> (items: Int, bytes: Int64) {
+        try checkCancelled()
+        guard let info = FS.info(path) else { return (1, 0) }
+        guard FS.isDirectory(info) else {
+            return (1, info.st_mode & S_IFMT == S_IFREG ? Int64(info.st_size) : 0)
+        }
+        if FS.isPackage(path) { return (1, try packageSize(path)) }
+        var items = 0
+        var bytes: Int64 = 0
+        for name in (try? FS.children(path)) ?? [] {
+            let child = try measure(FS.join(path, name))
+            items += child.items
+            bytes += child.bytes
+        }
+        return (items, bytes)
+    }
+
+    private func packageSize(_ path: String) throws -> Int64 {
+        let keys: [URLResourceKey] = [.fileSizeKey, .isRegularFileKey]
+        guard let enumerator = FileManager.default.enumerator(
+            at: FS.url(path, isDirectory: true), includingPropertiesForKeys: keys, options: [],
+            errorHandler: { _, _ in true }
+        ) else { return 0 }
+        var bytes: Int64 = 0
+        while let entry = enumerator.nextObject() as? URL {
+            try checkCancelled()
+            let values = try? entry.resourceValues(forKeys: Set(keys))
+            if values?.isRegularFile == true { bytes += Int64(values?.fileSize ?? 0) }
+        }
+        return bytes
+    }
+
+    // MARK: - Copy and move
+
+    private func transfer(_ sources: [URL], to folder: URL, mode: Mode) async throws {
+        let destination = FS.path(folder)
+        guard let destinationInfo = try await attempt(destination, { try directoryInfo(destination) }) else { return }
+
+        let paths = sources.map(FS.path)
+        for path in paths {
+            // A move within a volume is a rename, however much is in the item.
+            if mode == .move, FS.info(path)?.st_dev == destinationInfo.st_dev {
+                totalItems += 1
+            } else {
+                let size = try measure(path)
+                totalItems += size.items
+                totalBytes += size.bytes
+            }
+        }
+
+        for path in paths {
+            guard let parentInfo = try await attempt(path, { () -> stat? in
+                let info = try FS.existingInfo(path)
+                if FS.isDirectory(info), FS.contains(info, path: destination) {
+                    throw FS.Failure("A folder cannot be put inside itself.")
+                }
+                return FS.info(FS.parent(path))
+            }) else { continue }
+            var name = FS.name(path)
+            if let parentInfo, FS.isSame(parentInfo, destinationInfo) {
+                if mode == .move {
+                    finishItem(bytes: 0)
+                    continue
+                }
+                name = uniqueName(for: path, in: destination, style: .copySuffix)
+            }
+            _ = try await place(path, into: destination, as: name, mode: mode, records: true)
+        }
+    }
+
+    private func directoryInfo(_ path: String) throws -> stat {
+        var info = stat()
+        guard stat(path, &info) == 0 else { throw FS.Failure.posix() }
+        guard FS.isDirectory(info) else { throw FS.Failure.posix(ENOTDIR) }
+        return info
+    }
+
+    private func uniqueName(for source: String, in folder: String, style: UniqueName.Style) -> String {
+        uniqueName(
+            FS.name(source), in: folder, style: style,
+            isDirectory: FS.info(source).map(FS.isDirectory) == true && !FS.isPackage(source)
+        )
+    }
+
+    private func uniqueName(_ name: String, in folder: String, style: UniqueName.Style, isDirectory: Bool) -> String {
+        UniqueName.next(
+            for: name, in: FS.url(folder, isDirectory: true), style: style,
+            caseInsensitive: !FS.isCaseSensitive(folder),
+            existing: Set((try? FS.children(folder)) ?? []), isDirectory: isDirectory
+        )
+    }
+
+    /// Puts `source` into `folder` under `name`, merging folders and asking about other collisions.
+    /// `records` is false inside a folder whose own undo step covers its contents.
+    /// False if `source` or something in it was left behind.
+    private func place(
+        _ source: String, into folder: String, as name: String, mode: Mode, records: Bool
+    ) async throws -> Bool {
+        try checkCancelled()
+        currentName = FS.name(source)
+        report()
+        guard let info = try await attempt(source, { try FS.existingInfo(source) }) else { return false }
+        let isFolder = FS.isDirectory(info) && !FS.isPackage(source)
+        var target = FS.join(folder, name)
+        var replace = false
+
+        if let existing = FS.info(target) {
+            // Replacing or merging into a folder that holds the source would take the source with it.
+            let holdsSource = FS.isDirectory(existing) && FS.contains(existing, path: FS.parent(source))
+            if FS.isSame(existing, info) || holdsSource {
+                _ = try await attempt(source) {
+                    throw FS.Failure("The source and the destination overlap.")
+                }
+                return false
+            }
+            if isFolder, FS.isDirectory(existing), !FS.isPackage(target) {
+                return try await mergeFolder(source, into: target, mode: mode, records: records)
+            }
+            switch try await choice(source: source, existing: target) {
+            case .skip:
+                let size = mode == .move && info.st_dev == FS.info(folder)?.st_dev ? 0 : try measure(source).bytes
+                finishItem(bytes: size)
+                return false
+            case .keepBoth:
+                target = FS.join(folder, uniqueName(
+                    FS.name(target), in: folder, style: .keepBoth, isDirectory: isFolder
+                ))
+            case .replace:
+                replace = true
+            }
+        }
+
+        if mode == .move {
+            switch try await attempt(source, { try renameIntoPlace(source, to: target, replacing: replace, records: records) }) {
+            case nil: return false
+            case true?:
+                finishItem(bytes: 0)
+                hooks.didTransferItem?(FS.url(source, isDirectory: isFolder), flag.set)
+                return true
+            case false?: break // another volume
+            }
+        }
+        if isFolder {
+            return try await transferFolder(source, to: target, mode: mode, replacing: replace, records: records)
+        }
+        return try await transferLeaf(source, to: target, mode: mode, replacing: replace, records: records)
+    }
+
+    private func choice(source: String, existing: String) async throws -> ConflictChoice {
+        if let stickyChoice { return stickyChoice }
+        let (choice, applyToAll) = await conflicts(ConflictRequest(
+            source: FS.url(source, isDirectory: FS.info(source).map(FS.isDirectory) ?? false),
+            existing: FS.url(existing, isDirectory: FS.info(existing).map(FS.isDirectory) ?? false),
+            index: doneItems, remaining: max(totalItems - doneItems - 1, 0)
+        ))
+        try checkCancelled()
+        if applyToAll { stickyChoice = choice }
+        return choice
+    }
+
+    /// Moves a move within a volume. False, having done nothing, if it has to be copied instead.
+    private func renameIntoPlace(_ source: String, to target: String, replacing: Bool, records: Bool) throws -> Bool {
+        let info = try FS.existingInfo(source)
+        guard info.st_dev == (try directoryInfo(FS.parent(target))).st_dev else { return false }
+        // Checked first, so that nothing is trashed for a rename that cannot happen.
+        if info.st_flags & FS.lockFlags != 0 { throw FS.Failure.posix(EPERM) }
+        let isDirectory = FS.isDirectory(info)
+        var crossesVolumes = false
+        try committing(to: target, replacing: replacing) {
+            let code = FS.renameExclusively(source, to: target)
+            if code == EXDEV {
+                crossesVolumes = true
+            } else if code != 0 {
+                throw FS.Failure.posix(code)
+            }
+        }
+        if crossesVolumes { return false }
+        let url = FS.url(target, isDirectory: isDirectory)
+        if records {
+            steps.append(.moveBack(from: url, to: FS.url(source, isDirectory: isDirectory)))
+            created.append(url)
+        }
+        return true
+    }
+
+    /// Runs `commit`, which puts something at `target`, after trashing what is there if `replacing`.
+    /// If `commit` fails, the trashed item is put back.
+    private func committing(to target: String, replacing: Bool, _ commit: () throws -> Void) throws {
+        var trashed: (from: String, to: URL)?
+        if replacing, FS.info(target) != nil {
+            trashed = (target, try moveToTrash(target))
+        }
+        do {
+            try commit()
+        } catch {
+            if let trashed, FS.renameExclusively(FS.path(trashed.to), to: trashed.from) == 0 {
+                steps.removeLast()
+            }
+            throw error
+        }
+    }
+
+    /// Trashes the item and records how to get it back.
+    @discardableResult
+    private func moveToTrash(_ path: String) throws -> URL {
+        let info = try FS.existingInfo(path)
+        let url = FS.url(path, isDirectory: FS.isDirectory(info))
+        var trashed: NSURL?
+        try FileManager.default.trashItem(at: url, resultingItemURL: &trashed)
+        guard let trashed = trashed as URL? else { throw FS.Failure("The Trash did not report where the item went.") }
+        steps.append(.restoreFromTrash(trashURL: trashed, original: url))
+        return trashed
+    }
+
+    /// Transfers a folder onto an existing one, item by item.
+    private func mergeFolder(_ source: String, into target: String, mode: Mode, records: Bool) async throws -> Bool {
+        guard let names = try await attempt(source, { try childrenOnOneVolume(source) }) else { return false }
+        // A move within a volume counts the folder as one item until it has to be merged.
+        if mode == .move, FS.info(source)?.st_dev == FS.info(target)?.st_dev {
+            totalItems += names.count - 1
+        }
+        var complete = true
+        for name in names {
+            // Finder's own bookkeeping is not worth a question.
+            if name == ".DS_Store", FS.info(FS.join(target, name)) != nil {
+                finishItem(bytes: 0)
+                continue
+            }
+            if try await !place(FS.join(source, name), into: target, as: name, mode: mode, records: true) {
+                complete = false
+            }
+        }
+        if mode == .move, complete {
+            guard try await attempt(source, { try moveToTrash(source) }) != nil else { return false }
+        }
+        return complete
+    }
+
+    /// Lists a folder, refusing one that is another volume's mount point: moving or deleting
+    /// what is in it would empty that volume.
+    private func childrenOnOneVolume(_ folder: String) throws -> [String] {
+        let info = try FS.existingInfo(folder)
+        if let parent = FS.info(FS.parent(folder)), parent.st_dev != info.st_dev {
+            throw FS.Failure("This folder is a mounted volume.")
+        }
+        return try FS.children(folder)
+    }
+
+    /// Transfers a folder to where there is none, or in place of a file: file by file, so that an
+    /// interrupted move leaves each file in exactly one of the two places.
+    private func transferFolder(
+        _ source: String, to target: String, mode: Mode, replacing: Bool, records: Bool
+    ) async throws -> Bool {
+        var names: [String] = []
+        let made: Void? = try await attempt(source) {
+            // Moving out of a mounted volume's root would empty the volume.
+            names = mode == .move ? try childrenOnOneVolume(source) : try FS.children(source)
+            try committing(to: target, replacing: replacing) { try FS.makeDirectory(target) }
+        }
+        guard made != nil else { return false }
+
+        let url = FS.url(target, isDirectory: true)
+        let folderStep = steps.count
+        if records {
+            steps.append(.trashCreated(url))
+            created.append(url)
+        }
+        var complete = true
+        var finished = false
+        defer {
+            // Interrupted: what did arrive still gets the folder's attributes.
+            if !finished { try? FS.copyAttributes(from: source, to: target) }
+            // The copy's own step covers everything in it.
+            if mode == .copy, records { steps.removeSubrange((folderStep + 1)...) }
+        }
+
+        for name in names {
+            let child = FS.join(source, name)
+            if let info = FS.info(child), FS.isDirectory(info), info.st_dev != FS.info(source)?.st_dev {
+                _ = try await attempt(child) { throw FS.Failure("This folder is a mounted volume.") }
+                complete = false
+                continue
+            }
+            if try await !place(child, into: target, as: name, mode: mode, records: mode == .move) {
+                complete = false
+            }
+        }
+
+        let attributed: Void? = try await attempt(source) { try FS.copyAttributes(from: source, to: target) }
+        finished = true
+        if attributed == nil { complete = false }
+        if mode == .move, complete {
+            let url = FS.url(source, isDirectory: true)
+            guard try await attempt(source, { try FS.removeEmptyDirectory(source) }) != nil else { return false }
+            if records {
+                // Moved whole: one step stands for it, after any that trashed what it replaced.
+                steps.removeSubrange(folderStep...)
+                steps.append(.moveBack(from: FS.url(target, isDirectory: true), to: url))
+            }
+        }
+        return complete
+    }
+
+    /// Transfers a file, symlink or package as one unit.
+    private func transferLeaf(
+        _ source: String, to target: String, mode: Mode, replacing: Bool, records: Bool
+    ) async throws -> Bool {
+        var bytes: Int64 = 0
+        var leftBehind: String?
+        let done: Void? = try await attempt(source) {
+            let before = try FS.existingInfo(source)
+            let isDirectory = FS.isDirectory(before)
+            bytes = isDirectory ? try packageSize(source)
+                : before.st_mode & S_IFMT == S_IFREG ? Int64(before.st_size) : 0
+            // A locked source could be copied but not removed.
+            if mode == .move, before.st_flags & FS.lockFlags != 0 { throw FS.Failure.posix(EPERM) }
+
+            let folder = FS.parent(target)
+            let staged = FS.join(folder, ".macexplorer-\(UUID().uuidString).partial")
+            defer { FS.discard(staged) }
+            var copied: Int64 = 0
+            try copyTree(source, to: staged, canClone: before.st_dev == (try directoryInfo(folder)).st_dev, copied: &copied)
+            if mode == .move {
+                try verify(staged, matches: source)
+                let after = try FS.existingInfo(source)
+                guard after.st_size == before.st_size, after.st_mtimespec.tv_sec == before.st_mtimespec.tv_sec,
+                      after.st_mtimespec.tv_nsec == before.st_mtimespec.tv_nsec
+                else { throw FS.Failure("The item changed while it was being copied.") }
+            }
+
+            let mark = steps.count
+            try committing(to: target, replacing: replacing) { try commit(staged, to: target) }
+            if mode == .move {
+                do {
+                    if isDirectory {
+                        try removeTree(source, listedIn: target)
+                    } else {
+                        try FS.unlinkItem(source)
+                    }
+                } catch where !isDirectory && FS.info(source) != nil {
+                    // The source is whole, so the copy is taken back.
+                    FS.discard(target)
+                    if steps.count > mark, case let .restoreFromTrash(trashURL, _) = steps[steps.count - 1],
+                       FS.renameExclusively(FS.path(trashURL), to: target) == 0 {
+                        steps.removeLast()
+                    }
+                    throw error
+                } catch {
+                    // Partly removed: the copy is the only whole one and stays.
+                    leftBehind = error.localizedDescription
+                }
+            }
+
+            let url = FS.url(target, isDirectory: isDirectory)
+            if records {
+                if mode == .copy || leftBehind != nil {
+                    steps.append(.trashCreated(url))
+                } else {
+                    steps.append(.moveBack(from: url, to: FS.url(source, isDirectory: isDirectory)))
+                }
+                created.append(url)
+            }
+        }
+        guard done != nil else { return false }
+        finishItem(bytes: bytes)
+        if let leftBehind {
+            errors.append(OperationError(
+                url: FS.url(source, isDirectory: true),
+                message: "Copied, but the original could not be removed completely: \(leftBehind)"
+            ))
+        }
+        hooks.didTransferItem?(FS.url(source, isDirectory: false), flag.set)
+        return leftBehind == nil
+    }
+
+    /// Renames a finished copy to its real name.
+    private func commit(_ staged: String, to target: String) throws {
+        let flags = try FS.existingInfo(staged).st_flags
+        // A locked item cannot be renamed, so the lock goes on afterwards.
+        if flags & FS.lockFlags != 0 { lchflags(staged, flags & ~FS.lockFlags) }
+        let code = FS.renameExclusively(staged, to: target)
+        guard code == 0 else { throw FS.Failure.posix(code) }
+        if flags & FS.lockFlags != 0 { lchflags(target, flags) }
+    }
+
+    /// Copies a file, symlink or whole directory to a path where there is nothing.
+    private func copyTree(_ source: String, to target: String, canClone: Bool, copied: inout Int64) throws {
+        try checkCancelled()
+        let info = try FS.existingInfo(source)
+        switch info.st_mode & S_IFMT {
+        case S_IFDIR:
+            try FS.makeDirectory(target)
+            for name in try FS.children(source) {
+                let child = FS.join(source, name)
+                if let childInfo = FS.info(child), childInfo.st_dev != info.st_dev {
+                    throw FS.Failure("\(name) is a mounted volume.")
+                }
+                try copyTree(child, to: FS.join(target, name), canClone: canClone, copied: &copied)
+            }
+            try FS.copyAttributes(from: source, to: target)
+        case S_IFREG, S_IFLNK:
+            try copyFile(source, to: target, canClone: canClone, before: copied)
+            if info.st_mode & S_IFMT == S_IFREG { copied += Int64(info.st_size) }
+        default:
+            throw FS.Failure("This kind of item cannot be copied.")
+        }
+    }
+
+    private final class CopyContext {
+        let engine: FileOperationEngine
+        let before: Int64
+        init(engine: FileOperationEngine, before: Int64) {
+            self.engine = engine
+            self.before = before
+        }
+    }
+
+    private func copyFile(_ source: String, to target: String, canClone: Bool, before: Int64) throws {
+        var flags = COPYFILE_ALL | COPYFILE_NOFOLLOW_SRC | COPYFILE_EXCL
+        if canClone, allowClone { flags |= COPYFILE_CLONE }
+
+        guard let state = copyfile_state_alloc() else { throw FS.Failure.posix() }
+        defer { copyfile_state_free(state) }
+        let context = CopyContext(engine: self, before: before)
+        let callback: copyfile_callback_t = { what, stage, state, _, _, context in
+            guard let context else { return COPYFILE_CONTINUE }
+            let copy = Unmanaged<CopyContext>.fromOpaque(context).takeUnretainedValue()
+            if what == COPYFILE_COPY_DATA, stage == COPYFILE_PROGRESS {
+                var bytes: off_t = 0
+                copyfile_state_get(state, UInt32(COPYFILE_STATE_COPIED), &bytes)
+                copy.engine.report(current: copy.before + Int64(bytes))
+                copy.engine.hooks.didCopyChunk?(Int64(bytes), copy.engine.flag.set)
+            }
+            return copy.engine.flag.isSet ? COPYFILE_QUIT : COPYFILE_CONTINUE
+        }
+        copyfile_state_set(state, UInt32(COPYFILE_STATE_STATUS_CB), unsafeBitCast(callback, to: UnsafeRawPointer.self))
+        copyfile_state_set(state, UInt32(COPYFILE_STATE_STATUS_CTX), Unmanaged.passUnretained(context).toOpaque())
+
+        let (status, code) = withExtendedLifetime(context) {
+            let status = copyfile(source, target, state, copyfile_flags_t(flags))
+            return (status, errno)
+        }
+        try checkCancelled()
+        // A clone returns a positive value.
+        guard status >= 0 else { throw FS.Failure.posix(code) }
+    }
+
+    /// Checks that a copy has every item of the source, files with the same size.
+    private func verify(_ copy: String, matches source: String) throws {
+        let original = try FS.existingInfo(source)
+        let info = try FS.existingInfo(copy)
+        guard original.st_mode & S_IFMT == info.st_mode & S_IFMT else {
+            throw FS.Failure("The copy does not match the original.")
+        }
+        if FS.isDirectory(original) {
+            let names = try FS.children(source)
+            guard try FS.children(copy).count == names.count else {
+                throw FS.Failure("The copy is missing items.")
+            }
+            for name in names { try verify(FS.join(copy, name), matches: FS.join(source, name)) }
+        } else if original.st_size != info.st_size {
+            throw FS.Failure("The size of the copy does not match the original.")
+        }
+    }
+
+    /// Removes what the verified `copy` also has, so that anything added to the original since
+    /// then is kept (and makes this fail). Stops at the first item that refuses.
+    private func removeTree(_ path: String, listedIn copy: String) throws {
+        let info = try FS.existingInfo(path)
+        guard FS.isDirectory(info) else { return try FS.unlinkItem(path) }
+        if let parent = FS.info(FS.parent(path)), parent.st_dev != info.st_dev {
+            throw FS.Failure("This folder is a mounted volume.")
+        }
+        for name in try FS.children(copy) where FS.info(FS.join(path, name)) != nil {
+            try removeTree(FS.join(path, name), listedIn: FS.join(copy, name))
+        }
+        try FS.removeEmptyDirectory(path)
+    }
+
+    // MARK: - Trash and delete
+
+    private func trash(_ items: [URL]) async throws {
+        totalItems = items.count
+        for path in items.map(FS.path) {
+            currentName = FS.name(path)
+            report()
+            _ = try await attempt(path) { try moveToTrash(path) }
+            finishItem(bytes: 0)
+        }
+    }
+
+    private func delete(_ items: [URL]) async throws {
+        totalItems = items.count
+        for path in items.map(FS.path) {
+            currentName = FS.name(path)
+            report()
+            _ = try await deletePermanently(path)
+            finishItem(bytes: 0)
+        }
+    }
+
+    /// False if something was left.
+    private func deletePermanently(_ path: String) async throws -> Bool {
+        try checkCancelled()
+        guard let info = try await attempt(path, { try FS.existingInfo(path) }) else { return false }
+        guard FS.isDirectory(info) else {
+            return try await attempt(path, { try FS.unlinkItem(path) }) != nil
+        }
+        guard let names = try await attempt(path, { try childrenOnOneVolume(path) }) else { return false }
+        var complete = true
+        for name in names {
+            if try await !deletePermanently(FS.join(path, name)) { complete = false }
+        }
+        guard complete else { return false }
+        return try await attempt(path, { try FS.removeEmptyDirectory(path) }) != nil
+    }
+
+    // MARK: - New items, rename, duplicate, merge
+
+    private func createFolder(in folder: URL, name: String?) async throws {
+        totalItems = 1
+        let parent = FS.path(folder)
+        _ = try await attempt(parent) {
+            let requested = name ?? "New folder"
+            try validate(requested)
+            let path = FS.join(parent, uniqueName(requested, in: parent, style: .newItem, isDirectory: true))
+            try FS.makeDirectory(path)
+            record(FS.url(path, isDirectory: true))
+        }
+        finishItem(bytes: 0)
+    }
+
+    private func createFile(in folder: URL, name: String?, template: URL?) async throws {
+        totalItems = 1
+        let parent = FS.path(folder)
+        // A template that is a symlink stands for its target.
+        let source = template.map { FS.path($0.resolvingSymlinksInPath()) }
+        let requested = name ?? template?.lastPathComponent ?? "New Text Document.txt"
+        _ = try await attempt(source ?? parent) {
+            try validate(requested)
+            let isDirectory = source.flatMap(FS.info).map(FS.isDirectory) ?? false
+            let path = FS.join(parent, uniqueName(requested, in: parent, style: .newItem, isDirectory: false))
+            if let source {
+                let staged = FS.join(parent, ".macexplorer-\(UUID().uuidString).partial")
+                defer { FS.discard(staged) }
+                var copied: Int64 = 0
+                let sameVolume = try FS.existingInfo(source).st_dev == directoryInfo(parent).st_dev
+                try copyTree(source, to: staged, canClone: sameVolume, copied: &copied)
+                try commit(staged, to: path)
+            } else {
+                let descriptor = open(path, O_WRONLY | O_CREAT | O_EXCL, 0o666)
+                guard descriptor >= 0 else { throw FS.Failure.posix() }
+                close(descriptor)
+            }
+            record(FS.url(path, isDirectory: isDirectory))
+        }
+        finishItem(bytes: 0)
+    }
+
+    private func record(_ url: URL) {
+        created.append(url)
+        steps.append(.trashCreated(url))
+    }
+
+    private func validate(_ name: String) throws {
+        if name.isEmpty || name == "." || name == ".." || name.contains("/") || name.contains("\0") {
+            throw FS.Failure("\u{201C}\(name)\u{201D} is not a valid name.")
+        }
+    }
+
+    private func rename(_ item: URL, to newName: String) async throws {
+        totalItems = 1
+        let source = FS.path(item)
+        currentName = FS.name(source)
+        _ = try await attempt(source) {
+            try validate(newName)
+            let info = try FS.existingInfo(source)
+            let oldName = FS.name(source)
+            guard !newName.utf8.elementsEqual(oldName.utf8) else { return }
+            let target = FS.join(FS.parent(source), newName)
+            if let existing = FS.info(target), FS.isSame(existing, info), newName.lowercased() == oldName.lowercased() {
+                // Only the case changes: the "existing" item is this one.
+                guard Darwin.rename(source, target) == 0 else { throw FS.Failure.posix() }
+            } else {
+                let code = FS.renameExclusively(source, to: target)
+                guard code == 0 else { throw FS.Failure.posix(code) }
+            }
+            let url = FS.url(target, isDirectory: FS.isDirectory(info))
+            created.append(url)
+            steps.append(.renameBack(from: url, to: FS.url(source, isDirectory: FS.isDirectory(info))))
+        }
+        finishItem(bytes: 0)
+    }
+
+    private func duplicate(_ items: [URL]) async throws {
+        let paths = items.map(FS.path)
+        for path in paths {
+            let size = try measure(path)
+            totalItems += size.items
+            totalBytes += size.bytes
+        }
+        for path in paths {
+            let folder = FS.parent(path)
+            let name = uniqueName(for: path, in: folder, style: .copySuffix)
+            _ = try await place(path, into: folder, as: name, mode: .copy, records: true)
+        }
+    }
+
+    private func merge(_ sourceURL: URL, into targetURL: URL) async throws {
+        let source = FS.path(sourceURL)
+        // The target may be reached through a symlink; the source is what gets emptied.
+        let target = FS.path(targetURL.resolvingSymlinksInPath())
+        let checked: Void? = try await attempt(source) {
+            let info = try FS.existingInfo(source)
+            let targetInfo = try directoryInfo(target)
+            guard FS.isDirectory(info) else { throw FS.Failure.posix(ENOTDIR) }
+            guard !FS.contains(info, path: target) else {
+                throw FS.Failure("A folder cannot be merged into itself.")
+            }
+            if info.st_dev == targetInfo.st_dev {
+                totalItems = 1
+            } else {
+                (totalItems, totalBytes) = try measure(source)
+            }
+        }
+        guard checked != nil else { return }
+        _ = try await mergeFolder(source, into: target, mode: .move, records: true)
+    }
+}
+
+extension FileOperation {
+    /// What the undo command names.
+    var title: String {
+        switch self {
+        case .copy: "Copy"
+        case .move: "Move"
+        case .trash: "Move to Trash"
+        case .deletePermanently: "Delete"
+        case .createFolder: "New Folder"
+        case .createFile: "New File"
+        case .rename: "Rename"
+        case .duplicate: "Duplicate"
+        case .mergeInto: "Merge"
+        }
+    }
+}
