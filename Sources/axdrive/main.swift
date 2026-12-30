@@ -68,6 +68,19 @@ func checkPermissions() -> Bool {
 
 // MARK: - Running a scenario
 
+extension Matcher {
+    /// What is wrong with `value`, which `subject` names, or nil.
+    func complaint(_ subject: String, _ value: String?) -> String? {
+        let shown = value.map { "\"\($0)\"" } ?? "none"
+        switch self {
+        case .equals(let expected):
+            return value == expected ? nil : "\(subject) is \(shown), expected \"\(expected)\""
+        case .contains(let part):
+            return value?.contains(part) == true ? nil : "\(subject) is \(shown), expected it to contain \"\(part)\""
+        }
+    }
+}
+
 /// Retries `probe` until it returns nil (success) or time runs out; then throws its last complaint.
 func eventually(_ timeoutMs: Int, _ probe: (_ deadline: Date) -> String?) throws {
     let deadline = Date(timeIntervalSinceNow: Double(timeoutMs) / 1000)
@@ -133,9 +146,14 @@ struct Runner {
 
         /// Retries `check` on the element with `id`; it returns what is wrong, or nil.
         func expect(_ id: String, _ check: (AXUIElement) -> String?) throws {
+            // A later lookup that fails must not hide what was wrong with the element found before.
+            var complaint: String?
             try eventually(step.timeoutMs) { deadline in
-                guard let element = client.find(id, deadline: deadline) else { return "no element \"\(id)\"" }
-                return check(element)
+                guard let element = client.find(id, deadline: deadline) else {
+                    return complaint ?? "no element \"\(id)\""
+                }
+                complaint = check(element)
+                return complaint
             }
         }
         /// Lets the app react, so that the next "unchanged" assertion means something.
@@ -165,22 +183,9 @@ struct Runner {
             try keys.type(text)
             settle()
         case .assertValue(let id, let matcher):
-            try expect(id) {
-                let value = client.value($0)
-                let shown = value.map { "\"\($0)\"" } ?? "no value"
-                switch matcher {
-                case .equals(let expected):
-                    return value == expected ? nil : "\(id) is \(shown), expected \"\(expected)\""
-                case .contains(let part):
-                    return value?.contains(part) == true ? nil : "\(id) is \(shown), expected it to contain \"\(part)\""
-                }
-            }
-        case .assertSelectedName(let id, let expected):
-            try expect(id) {
-                let name = client.selectedName($0)
-                return name == expected
-                    ? nil : "selected row of \(id) is \(name.map { "\"\($0)\"" } ?? "none"), expected \"\(expected)\""
-            }
+            try expect(id) { matcher.complaint(id, client.value($0)) }
+        case .assertSelectedName(let id, let matcher):
+            try expect(id) { matcher.complaint("selected row of \(id)", client.selectedName($0)) }
         case .assertFocused(let id):
             try eventually(step.timeoutMs) { _ in
                 let focused = client.focusedIdentifier()

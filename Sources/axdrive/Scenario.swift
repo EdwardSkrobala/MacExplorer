@@ -12,7 +12,7 @@ enum StepAction {
     case click(id: String)
     case type(String)
     case assertValue(id: String, matcher: Matcher)
-    case assertSelectedName(id: String, equals: String)
+    case assertSelectedName(id: String, matcher: Matcher)
     case assertFocused(id: String)
     case assertEnabled(id: String, equals: Bool)
     case screenshot(name: String)
@@ -49,22 +49,20 @@ struct Step {
             return found
         }
 
+        /// `{"contains": part}` or `{"equals": whole}`.
+        func matcher() throws -> Matcher {
+            if let part = (value as? [String: Any])?["contains"] as? String { return .contains(part) }
+            return .equals(try field("equals"))
+        }
+
         switch name {
         case "waitFor": action = .waitFor(id: try string())
         case "assertRowCount": action = .assertRowCount(id: try field("id"), equals: try field("equals"))
         case "key": action = .key(try string(), mods: json["mods"] as? [String] ?? [])
         case "click": action = .click(id: try string())
         case "type": action = .type(try string())
-        case "assertValue":
-            let matcher: Matcher
-            if let expected = (value as? [String: Any])?["contains"] as? String {
-                matcher = .contains(expected)
-            } else {
-                matcher = .equals(try field("equals"))
-            }
-            action = .assertValue(id: try field("id"), matcher: matcher)
-        case "assertSelectedName":
-            action = .assertSelectedName(id: try field("id"), equals: try field("equals"))
+        case "assertValue": action = .assertValue(id: try field("id"), matcher: try matcher())
+        case "assertSelectedName": action = .assertSelectedName(id: try field("id"), matcher: try matcher())
         case "assertFocused": action = .assertFocused(id: try string())
         case "assertEnabled": action = .assertEnabled(id: try field("id"), equals: try field("equals"))
         case "screenshot":

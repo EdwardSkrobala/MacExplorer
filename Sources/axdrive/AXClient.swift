@@ -4,6 +4,7 @@ import Foundation
 /// Reads and presses the accessibility elements of one running app.
 struct AXClient {
     let app: AXUIElement
+    private static let minimumSearch: TimeInterval = 0.5
 
     init(pid: pid_t) {
         app = AXUIElementCreateApplication(pid)
@@ -24,8 +25,10 @@ struct AXClient {
     }
 
     /// Breadth first through the windows, so shallow controls are found before table cells.
-    /// Gives up at `deadline`, so that a miss in a large tree does not overrun the step's timeout.
+    /// Gives up at `deadline`, so that a miss in a large tree does not overrun the step's timeout;
+    /// but every search gets at least `minimumSearch`, so the last retry can still find something.
     func find(_ identifier: String, deadline: Date) -> AXUIElement? {
+        let deadline = max(deadline, Date(timeIntervalSinceNow: Self.minimumSearch))
         var queue = elements(app, kAXWindowsAttribute)
         var next = 0
         while next < queue.count, next < 20_000, next == 0 || Date() < deadline {

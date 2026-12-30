@@ -45,7 +45,14 @@ launch() {
     die "no timings within 15 s; did the window show? (see $1)"
 }
 
-median() { printf '%s\n' "$@" | sort -n | awk '{ v[NR] = $1 } END { print v[int((NR + 1) / 2)] }'; }
+numeric() { [[ "$1" =~ ^[0-9]+(\.[0-9]+)?$ ]]; }
+
+# Nothing if any of the values is missing or not a number, so that the row fails.
+median() {
+    local v
+    for v in "$@"; do numeric "$v" || return 0; done
+    printf '%s\n' "$@" | sort -n | awk '{ v[NR] = $1 } END { print v[int((NR + 1) / 2)] }'
+}
 
 launches=()
 paints=()
@@ -77,8 +84,8 @@ status=0
 # row <metric> <value> <budget>
 row() {
     local verdict=PASS
-    if ! awk -v v="$2" -v b="$3" 'BEGIN { exit !(v < b) }'; then verdict=FAIL; status=1; fi
-    printf '%-15s | %8s | %6s | %s\n' "$1" "$2" "<$3" "$verdict"
+    if ! numeric "$2" || ! awk -v v="$2" -v b="$3" 'BEGIN { exit !(v < b) }'; then verdict=FAIL; status=1; fi
+    printf '%-15s | %8s | %6s | %s\n' "$1" "${2:-missing}" "<$3" "$verdict"
 }
 
 printf '%-15s | %8s | %6s | %s\n' metric value budget PASS/FAIL
@@ -88,6 +95,7 @@ row metadata_ms "$(median "${metadata[@]}")" 500
 row idle_memory_mb "$memory" 60
 row bundle_mb "$bundle" 10
 
+echo "launch max: $(printf '%s\n' "${launches[@]}" | sort -n | tail -n 1)"
 echo "launches: ${launches[*]}"
 echo "firstpaint: ${paints[*]}"
 echo "metadata: ${metadata[*]}"
