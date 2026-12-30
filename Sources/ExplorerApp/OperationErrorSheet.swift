@@ -3,14 +3,11 @@ import ExplorerCore
 
 /// Asks what to do about an item that failed.
 @MainActor enum OperationErrorSheet {
-    /// Cancels if there is no window to ask in, or the operation is cancelled already.
+    /// Cancels without asking only once the operation is cancelled.
     static func ask(
         _ error: OperationError, isBatch: Bool, for run: OperationRun
     ) async -> (ErrorChoice, applyToAll: Bool) {
-        guard !run.isCancelled, let window = run.window, window.isVisible || window.isMiniaturized else {
-            return (.cancel, false)
-        }
-        window.deminiaturize(nil)
+        guard !run.isCancelled else { return (.cancel, false) }
 
         let alert = NSAlert()
         alert.alertStyle = .warning
@@ -25,13 +22,11 @@ import ExplorerCore
         }
         if !isBatch {
             alert.showsSuppressionButton = true
-            alert.suppressionButton?.title = "Apply to all"
+            alert.suppressionButton?.title = "Apply to all (Skip only)"
             alert.suppressionButton?.setAccessibilityIdentifier("errorApplyToAll")
         }
 
-        run.sheet = alert.window
-        let response = await alert.beginSheetModal(for: window)
-        run.sheet = nil
+        let response = await OperationAlert.show(alert, for: run)
         let index = response.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
         guard choices.indices.contains(index) else { return (.cancel, false) }
         return (choices[index].1, alert.suppressionButton?.state == .on)

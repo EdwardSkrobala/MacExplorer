@@ -27,7 +27,12 @@ import ExplorerCore
     func cancel() {
         isCancelled = true
         handle?.cancel()
-        if let sheet { window?.endSheet(sheet, returnCode: .abort) }
+        guard let sheet else { return }
+        if NSApp.modalWindow == sheet {
+            NSApp.stopModal(withCode: .abort)
+        } else {
+            window?.endSheet(sheet, returnCode: .abort)
+        }
     }
 }
 
@@ -46,6 +51,8 @@ enum ProgressText {
         if case let .mergeInto(source, target) = operation {
             return "Merging \u{201C}\(source.lastPathComponent)\u{201D} into \u{201C}\(target.lastPathComponent)\u{201D}"
         }
+        if case let .compress(urls, _) = operation { return "Compressing \(items(urls))" }
+        if case let .extract(archive) = operation { return "Extracting \(items([archive]))" }
         if case let .batchRename(renames) = operation { return "Renaming \(items(renames.map(\.0)))" }
         return "Working\u{2026}"
     }
@@ -53,6 +60,10 @@ enum ProgressText {
     /// "1.2 GB of 4 GB — About 2 minutes"; counted in items where there are no bytes to copy.
     @MainActor static func detail(_ progress: OperationProgress) -> String {
         var text: String
+        // Only the size of what is read is known.
+        if progress.isIndeterminate {
+            return progress.totalBytes > 0 ? Formatters.size(bytes: progress.totalBytes) : ""
+        }
         if progress.totalBytes > 0 {
             text = "\(Formatters.size(bytes: progress.completedBytes)) of \(Formatters.size(bytes: progress.totalBytes))"
         } else if progress.totalItems > 0 {
@@ -73,6 +84,7 @@ enum ProgressText {
     }
 
     static func fraction(_ progress: OperationProgress) -> Double? {
+        if progress.isIndeterminate { return nil }
         if progress.totalBytes > 0 { return Double(progress.completedBytes) / Double(progress.totalBytes) }
         if progress.totalItems > 0 { return Double(progress.completedItems) / Double(progress.totalItems) }
         return nil
@@ -83,6 +95,7 @@ private final class ProgressRow: NSStackView {
     private let bar = NSProgressIndicator()
     private let detail = NSTextField(labelWithString: "")
     private let run: OperationRun
+    private var cancelButton: NSButton?
 
     init(_ run: OperationRun) {
         self.run = run
@@ -109,6 +122,7 @@ private final class ProgressRow: NSStackView {
         )
         cancel.isBordered = false
         cancel.setAccessibilityIdentifier("cancelOperation")
+        cancelButton = cancel
 
         let line = NSStackView(views: [bar, cancel])
         line.spacing = 8
@@ -123,9 +137,15 @@ private final class ProgressRow: NSStackView {
     }
 
     func update() {
-        guard let progress = run.progress else { return }
+        guard !run.isCancelled, let progress = run.progress else { return }
         detail.stringValue = ProgressText.detail(progress)
-        guard let fraction = ProgressText.fraction(progress) else { return }
+        guard let fraction = ProgressText.fraction(progress) else {
+            if !bar.isIndeterminate {
+                bar.isIndeterminate = true
+                bar.startAnimation(nil)
+            }
+            return
+        }
         if bar.isIndeterminate {
             bar.stopAnimation(nil)
             bar.isIndeterminate = false
@@ -133,7 +153,11 @@ private final class ProgressRow: NSStackView {
         bar.doubleValue = fraction
     }
 
-    @objc private func cancelRun() { run.cancel() }
+    @objc private func cancelRun() {
+        run.cancel()
+        cancelButton?.isEnabled = false
+        detail.stringValue = "Cancelling\u{2026}"
+    }
 }
 
 /// The floating window listing the operations under way; hidden while there are none.

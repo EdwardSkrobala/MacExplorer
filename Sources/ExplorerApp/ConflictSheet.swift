@@ -9,17 +9,14 @@ import ExplorerCore
         var modified: Date?
     }
 
-    /// Skips if there is no window to ask in, or the operation is cancelled.
+    /// Skips without asking only once the operation is cancelled.
     static func ask(_ request: ConflictRequest, for run: OperationRun) async -> (ConflictChoice, applyToAll: Bool) {
         let existing = await details(of: request.existing)
         let source = await details(of: request.source)
         let icons = IconCache()
         let existingIcon = await icons.icon(for: .path(request.existing.path(percentEncoded: false)))
         let sourceIcon = await icons.icon(for: .path(request.source.path(percentEncoded: false)))
-        guard !run.isCancelled, let window = run.window, window.isVisible || window.isMiniaturized else {
-            return (.skip, false)
-        }
-        window.deminiaturize(nil)
+        guard !run.isCancelled else { return (.skip, false) }
 
         let alert = NSAlert()
         let name = request.existing.lastPathComponent
@@ -47,9 +44,7 @@ import ExplorerCore
         alert.suppressionButton?.title = applyToAllTitle(remaining: request.remaining)
         alert.suppressionButton?.setAccessibilityIdentifier("conflictApplyToAll")
 
-        run.sheet = alert.window
-        let response = await alert.beginSheetModal(for: window)
-        run.sheet = nil
+        let response = await OperationAlert.show(alert, for: run)
         let all = alert.suppressionButton?.state == .on
         switch response {
         case .alertFirstButtonReturn: return (.replace, all)
@@ -59,10 +54,12 @@ import ExplorerCore
         }
     }
 
-    /// The count is left out where the engine does not know it, as in a merge within a volume.
+    /// The engine counts the items still to come, not the conflicts among them, and nothing in a
+    /// merge within a volume.
     static func applyToAllTitle(remaining: Int) -> String {
         let title = "Do this for all remaining conflicts"
-        return remaining > 0 ? "\(title) (\(remaining.formatted()))" : title
+        guard remaining > 0 else { return title }
+        return "\(title) (\(remaining.formatted()) remaining \(remaining == 1 ? "item" : "items"))"
     }
 
     private static func row(_ heading: String, _ icon: NSImage, _ url: URL, _ details: Details) -> NSView {
