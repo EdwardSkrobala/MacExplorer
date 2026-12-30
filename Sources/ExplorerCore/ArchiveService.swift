@@ -72,17 +72,29 @@ public enum ArchiveService {
         process.waitUntilExit()
     }
 
-    /// Refuses what is not a zip or 7z inside, whatever its name says: bsdtar would read other
-    /// formats too, some of which can link to files elsewhere.
-    static func checkSignature(_ path: String) throws {
+    private static func unsupported(_ path: String) -> Error {
+        FS.Failure("\u{201C}\(FS.name(path))\u{201D} is not a zip or 7z archive.")
+    }
+
+    /// The format the first bytes promise. They alone do not settle what bsdtar will take the
+    /// file for, so `checkFormat` has to agree.
+    static func checkSignature(_ path: String) throws -> ArchiveFormat {
         let handle = try FileHandle(forReadingFrom: URL(filePath: path))
         defer { try? handle.close() }
         let head = [UInt8](try handle.read(upToCount: 6) ?? Data())
-        let signatures: [[UInt8]] = [
-            [0x50, 0x4B, 0x03, 0x04], [0x50, 0x4B, 0x05, 0x06], [0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C],
-        ]
-        guard signatures.contains(where: head.starts(with:)) else {
-            throw FS.Failure("\u{201C}\(FS.name(path))\u{201D} is not a zip or 7z archive.")
+        if head.starts(with: [0x50, 0x4B, 0x03, 0x04]) || head.starts(with: [0x50, 0x4B, 0x05, 0x06]) {
+            return .zip
+        }
+        if head.starts(with: [0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C]) { return .sevenZip }
+        throw unsupported(path)
+    }
+
+    /// Refuses what bsdtar does not detect as a zip or 7z, going by the output of `bsdtar -tvv`:
+    /// it reads other formats too, some of which can link to files elsewhere.
+    static func checkFormat(_ verboseListing: String, of path: String) throws {
+        let last = verboseListing.split(separator: "\n").last ?? ""
+        guard last.hasPrefix("Archive Format: ZIP") || last.hasPrefix("Archive Format: 7-Zip") else {
+            throw unsupported(path)
         }
     }
 
@@ -90,7 +102,10 @@ public enum ArchiveService {
     /// folder it is extracted into.
     static func checkListing(_ listing: String) throws {
         for member in listing.split(separator: "\n") {
-            if member.hasPrefix("/") || member.split(separator: "/").contains("..") {
+            // By bytes: a combining mark after a "/" makes one character of the two.
+            let bytes = member.utf8
+            if bytes.first == UInt8(ascii: "/")
+                || bytes.split(separator: UInt8(ascii: "/")).contains(where: { $0.elementsEqual("..".utf8) }) {
                 throw FS.Failure("The archive was not extracted: \u{201C}\(member)\u{201D} points outside it.")
             }
         }

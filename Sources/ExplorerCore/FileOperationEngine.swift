@@ -1246,7 +1246,12 @@ final class FileOperationEngine {
         let free = uniqueName(name, in: folder, style: .keepBoth, isDirectory: isDirectory)
         let target = FS.join(folder, free)
         let isFolder = FS.isDirectory(try FS.existingInfo(staged))
+        // A folder that cannot be written cannot be moved to another one either.
+        let info = try FS.existingInfo(staged)
+        let readOnly = isFolder && info.st_mode & S_IWUSR == 0
+        if readOnly { chmod(staged, info.st_mode & 0o7777 | S_IWUSR) }
         try commit(staged, to: target)
+        if readOnly { chmod(target, info.st_mode & 0o7777) }
         record(FS.url(target, isDirectory: isFolder))
     }
 
@@ -1312,6 +1317,32 @@ final class FileOperationEngine {
         finishItem(bytes: totalBytes)
     }
 
+    private func text(of file: String, in folder: String) throws -> String {
+        let data = try Data(contentsOf: FS.url(FS.join(folder, file), isDirectory: false))
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    /// Extracts into `contents`, which is made. The caller checks what arrived.
+    private func unpack(_ source: String, format: ArchiveFormat, into contents: String, staging: String) throws {
+        try FS.makeDirectory(contents)
+        do {
+            try runTool(ArchiveService.bsdtar, ["-x", "-f", source, "-C", contents], staging: staging)
+        } catch let error as FS.Failure {
+            // Zips from older Windows tools name files in a code page, which bsdtar cannot write.
+            // ditto can; like bsdtar it drops ".." and does not write through the archive's links.
+            guard format == .zip, try text(of: "errors", in: staging).contains("Illegal byte sequence") else {
+                throw error
+            }
+            FS.discard(contents)
+            try FS.makeDirectory(contents)
+            do {
+                try runTool(ArchiveService.ditto, ["-x", "-k", source, contents], staging: staging)
+            } catch is FS.Failure {
+                throw FS.Failure("The archive\u{2019}s file names use an unsupported encoding.")
+            }
+        }
+    }
+
     private func extract(_ url: URL) async throws {
         let archive = FS.path(url)
         totalItems = 1
@@ -1322,17 +1353,17 @@ final class FileOperationEngine {
             let source = FS.path(url.resolvingSymlinksInPath())
             totalBytes = Int64(try FS.existingInfo(source).st_size)
             report(force: true)
-            try ArchiveService.checkSignature(source)
+            let format = try ArchiveService.checkSignature(source)
 
             let folder = FS.parent(archive)
             try staging(in: folder) { staging in
                 try runTool(ArchiveService.bsdtar, ["-t", "-f", source], staging: staging, output: "listing")
-                let listing = try Data(contentsOf: FS.url(FS.join(staging, "listing"), isDirectory: false))
-                try ArchiveService.checkListing(String(decoding: listing, as: UTF8.self))
+                try ArchiveService.checkListing(text(of: "listing", in: staging))
+                try runTool(ArchiveService.bsdtar, ["-tvvf", source], staging: staging, output: "format")
+                try ArchiveService.checkFormat(text(of: "format", in: staging), of: archive)
 
                 let contents = FS.join(staging, "contents")
-                try FS.makeDirectory(contents)
-                try runTool(ArchiveService.bsdtar, ["-x", "-f", source, "-C", contents], staging: staging)
+                try unpack(source, format: format, into: contents, staging: staging)
 
                 let links = try ArchiveService.symlinks(at: contents)
                 if let link = links.first(where: { !ArchiveService.staysInside($0, root: contents) }) {
