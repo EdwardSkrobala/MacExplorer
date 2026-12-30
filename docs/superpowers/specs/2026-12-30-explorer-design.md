@@ -1,0 +1,146 @@
+# Explorer — design
+
+Date: 2026-12-30 · Status: awaiting user approval
+
+## 1. Intent
+
+A native macOS file manager the user lives in **instead of Finder** for daily work. It combines the **Windows 11 File Explorer layout and keyboard habits** with the **Finder visual style** (native AppKit controls, system materials, SF Symbols, real file icons, light/dark). Local, personal use only. It must be **fast and lightweight**.
+
+Own name and icon (working name "Explorer" is internal only); no Microsoft logos, names or Fluent assets.
+
+## 2. Goals
+
+1. Navigation bar: Back, Forward, **Up**, recent-locations dropdown.
+2. Address bar: breadcrumb segments, each with a chevron listing subfolders; click empty area / ⌘L / Alt+D → editable path text field (accepts `~`, absolute paths; Enter navigates, Esc reverts; invalid path → shake + stays editable).
+3. Search box (right of address bar): instant filename filter of current folder; Enter or after 300 ms with ≥2 chars → recursive search of the current folder subtree via Spotlight (`NSMetadataQuery`) with a "Searching in <folder>" scope row; Esc clears.
+4. **Table view only** (no icon/list/gallery). Columns: Name (icon + name), Date Modified, Kind, Size (defaults); optional via header context menu: Date Created, Date Added, Extension. Click header to sort; folders-first toggle (default on). Column widths/visibility/sort persisted globally.
+5. **Hideable sidebar**: Favorites (Desktop, Documents, Downloads, Home, Applications + user-pinned folders via drag/“Pin to sidebar”), iCloud Drive (if present), Locations (mounted volumes incl. network/external, with eject). Toggle via toolbar button, ⌃⌘S, or drag-collapse; state persisted.
+6. **Status bar (footer)**: left `N items` (respects hidden-files setting); middle `K items selected  <size>` (folder sizes computed async, cancellable, shows "Calculating…"); right `<free> available on <volume>`.
+7. File operations: open (default app), Open With, copy, cut/paste-move, Finder-style ⌥-paste move, duplicate, rename (inline), new folder, move to Trash, delete permanently, **undo/redo** for all reversible ops, drag & drop within the app and to/from other apps (copy/move/alias per modifier keys, spring-loaded folders in table and sidebar).
+8. Conflict handling on copy/move: dialog Replace / Skip / Keep Both, with "Apply to all".
+9. Long operations (> 0.5 s) show a progress panel (bytes, items, ETA, Cancel); UI never blocks.
+10. **Tabs** (Explorer-style strip on top, see §10): ⌘T new, ⌘W close, Ctrl+Tab cycle, ⌘1–9 jump, middle-click / ⌘-click folder opens in new tab; multiple windows (⌘N).
+11. **Quick Look**: Space toggles `QLPreviewPanel` for selection, arrow keys move selection while open.
+12. **Get Info** (Alt+Enter and ⌘I): own lightweight panel — icon, name, kind, size (async), location, created/modified/accessed, permissions (owner/group/others, read-only display + "Locked" toggle), Open With selector.
+13. Show/hide hidden files (⌘⇧.), persisted.
+14. Live updates: current folder watched with FSEvents; table updates incrementally preserving selection and scroll.
+15. **Configurable key bindings** in Settings (command list → click → press key), with conflict detection and "Reset to defaults".
+16. Launch at login (optional), global hotkey to bring app forward (default ⌥⌘E, configurable), Services menu item "Reveal in Explorer".
+
+### Default key bindings (Windows-style)
+
+| Command | Key |
+|---|---|
+| Open selection | Enter |
+| Rename | F2 |
+| Move to Trash | ⌫ (Backspace) and ⌘⌫ |
+| Delete permanently (confirm) | ⌥⌘⌫ and ⇧⌫ |
+| Copy / Cut / Paste | ⌘C / ⌘X / ⌘V |
+| Paste-move (Finder style) | ⌥⌘V |
+| Undo / Redo | ⌘Z / ⇧⌘Z |
+| Select all | ⌘A |
+| Back / Forward | Alt+← / Alt+→ (also ⌘[ / ⌘]) |
+| Up | Alt+↑ (also ⌘↑) |
+| Edit address | ⌘L, Alt+D |
+| Search | ⌘F |
+| New folder | ⇧⌘N |
+| New tab / window / close tab | ⌘T / ⌘N / ⌘W |
+| Refresh | F5, ⌘R |
+| Get Info | Alt+Enter, ⌘I |
+| Quick Look | Space |
+| Toggle sidebar | ⌃⌘S |
+| Toggle hidden files | ⌘⇧. |
+
+“Alt” = ⌥. Destructive/editing keys (⌫, F2, Enter, Space) act **only when the file table has focus**; in text fields they behave as text editing.
+
+## 3. Non-goals
+
+- Icon, list, column, gallery views; preview pane.
+- Windows visual styling (Mica, Fluent icons).
+- Replacing Desktop, Dock Finder icon, or system Open/Save dialogs (not possible on macOS).
+- App Store / sandboxing, notarization, auto-update, distribution.
+- Tags, smart folders, AirDrop, cloud sync management, archive browsing, network share discovery (mounted shares are shown).
+
+## 4. Anti-goals (failure even if it "works")
+
+- **Any data loss**: an operation that silently overwrites, loses files on cancel/crash, or deletes without Trash/confirmation.
+- UI stutter: main thread blocked > 16 ms by file I/O; navigation that feels slower than Finder.
+- Looking non-native next to Finder.
+- Bloat: heavy dependencies, large memory footprint.
+
+## 5. Constraints & performance budgets
+
+- macOS 26+, Apple Silicon. Swift 6.3, **Swift Package Manager only** (no Xcode project); Command Line Tools present, full Xcode absent.
+- **Pure AppKit** UI, no SwiftUI, **zero third-party dependencies**.
+- Not sandboxed; user grants Full Disk Access once. Ad-hoc code signing for local use.
+- Budgets (release build, M-series):
+  - Cold launch to interactive window: < 300 ms.
+  - Open folder with 10 000 entries: first paint < 150 ms, full metadata < 500 ms.
+  - Scrolling: 60 fps in 10 000-row folder.
+  - Idle memory, one window: < 60 MB. App bundle: < 10 MB.
+
+## 6. Approaches considered
+
+| Approach | Trade-off | Verdict |
+|---|---|---|
+| A. SwiftUI shell + AppKit table | Less window code; extra framework overhead and bridging | Rejected — user prioritised fast & lightweight |
+| B. Pure SwiftUI | Least code; weak table (rename, keys, DnD, large folders) | Rejected — fails core needs |
+| **C. Pure AppKit** | More code (written by agents); smallest, fastest, fullest control, Finder's own building blocks | **Chosen** |
+| Electron / Tauri | Non-native look, heavy | Ruled out |
+
+## 7. Architecture
+
+SwiftPM package with three targets:
+
+- **`ExplorerCore`** (library, no AppKit): pure logic, fully unit-tested.
+  - `DirectoryLister` — enumerates a folder (`FileManager`/`URLResourceValues` prefetch keys), produces `FileItem` value types; sort/filter.
+  - `FileOperationEngine` — async copy/move/duplicate/rename/trash/delete/new-folder with progress, cancellation, conflict resolution callback; safe semantics (copy to temp name + atomic rename; move across volumes = copy+verify+delete; cancel leaves source intact and removes partial targets).
+  - `UndoJournal` — records reversible ops (including Trash, via resulting trashed URL) and their inverses.
+  - `NavigationHistory` — back/forward/up/recent stacks per tab.
+  - `FolderWatcher` — FSEvents wrapper emitting diffs.
+  - `SizeCalculator` — async, cancellable recursive sizing.
+  - `KeyBindings` — command ↔ key chord model, defaults, persistence, conflict detection.
+  - `PathParser` — address bar text → URL (`~`, relative to current, trailing slash).
+- **`ExplorerApp`** (executable, AppKit): `NSApplication` delegate, `BrowserWindowController` (one per tab, native tabbing), `NavBarView`, `BreadcrumbView`, `SearchField`, `SidebarViewController` (`NSOutlineView`, source-list style), `FileTableViewController` (view-based `NSTableView`, type-select, inline rename, DnD via `NSFilePromise`/pasteboard file URLs), `StatusBarView`, `InfoPanelController`, `SettingsWindowController`, `ProgressPanelController`. Key routing: a single `CommandDispatcher` maps key events → commands via `KeyBindings`, honouring first-responder rules.
+- **`axdrive`** (dev-only executable): tiny Accessibility-API driver for UI checks (see §8).
+
+Persistence: `UserDefaults` (columns, sort, sidebar state, hidden files, pinned favorites as bookmarks, key bindings, hotkey).
+
+## 8. Harness (build, test, verify)
+
+All agent-runnable from the terminal; each script exits non-zero on failure.
+
+- `make test` → `swift test` (Swift Testing) for `ExplorerCore`. File-op tests run in per-test temp directories, cover: conflicts, cancel mid-copy, cross-volume move (via a temporary APFS disk image created with `hdiutil`, tagged slow), undo/redo of every op, symlinks, permission-denied, names with unicode/emoji/leading dots, 10 000-file folders.
+- `make app` → release build + assemble `build/Explorer.app` (Info.plist, icon, ad-hoc `codesign`).
+- `make run` → build and launch.
+- `make ui-check` → launches the app on a fixture folder (`scripts/make-fixtures.sh`), runs `axdrive` scenario files (JSON: keystrokes, clicks by accessibility identifier, assertions on AX values/row counts/focused element), saves `screencapture` PNGs to `build/screens/` for visual review. Requires one-time Accessibility permission for the terminal.
+- `make bench` → measures launch time, 10k-folder listing, idle memory (`footprint`/`vmmap`), bundle size against §5 budgets.
+- Every UI element gets a stable `accessibilityIdentifier` to make scenarios robust.
+
+Definition of done per feature: unit tests (core) + a ui-check scenario (UI) + bench still within budget.
+
+## 9. Delivery order (milestones)
+
+1. Skeleton: package, window, table listing a folder, navigation (back/forward/up, breadcrumb, editable path), harness scripts working.
+2. Sidebar (hideable) + status bar + hidden files + sorting/columns + folder watching.
+3. File operations engine + undo + conflicts + progress; trash/delete with ⌫ binding; rename; new folder.
+4. Clipboard copy/cut/paste, drag & drop (internal + external), spring-loading.
+5. Tabs, multiple windows, Quick Look, Get Info, search.
+6. Settings (key bindings), global hotkey, launch at login, Services item; performance pass.
+
+## 10. Decisions settled after builder check (orchestrator's calls — user may override)
+
+- **(User decision) Default folder viewer:** app registers as `NSFileViewer` / handler for `public.folder` (opt-in toggle in Settings + first-launch prompt, with "Restore Finder" one-click revert). Handles open-folder and reveal-and-select requests from other apps (`activateFileViewerSelecting`, `open <dir>`).
+- **(User decision) Tabs: Explorer-style.** Custom tab strip at the top of the window in the titlebar area (`NSWindow` with full-size content view, hidden title, traffic lights inline), nav row (‹ › ↑ ⌄ │ breadcrumb │ search) directly beneath it. Native `NSWindow` tabbing is **not** used; tabs are app-managed views inside one window; dragging a tab out creates a new window. ⌘T/⌘W/Ctrl+Tab/⌘1–9 behave as in §2.
+- **(User decision) UI automation allowed:** `make ui-check` may drive keyboard/mouse in the live session (~1–2 min per run) and take screenshots. Terminal/VS Code gets Accessibility + Screen Recording once. A Fable agent reviews screenshots against Finder for native look at the end of each milestone; user reviews at milestone end.
+- **Signing:** stable self-signed certificate ("Explorer Local Dev") in the login keychain, created by `scripts/setup-signing.sh`, so FDA/Accessibility grants survive rebuilds. App installed to `~/Applications/Explorer.app` by `make install`.
+- **Replace / undo safety:** "Replace" moves the existing target to Trash (undoable). Undo of copy/duplicate/new folder moves created items to Trash, never hard-deletes. Undo stack is app-wide (like Finder), in-memory only, not restored after relaunch. Permanent delete is not undoable and always confirms.
+- **Cross-volume move verify:** per file size + item count check before deleting source; no checksum. Source deleted file-by-file only after its copy is complete.
+- **Lifecycle:** regular app with Dock icon; stays running with no windows (hotkey works); launch-at-login starts hidden; windows/tabs and their folders restored on launch.
+- **Search:** results in the same table with an added Location column; all file ops and DnD allowed on results. Volumes/folders without a Spotlight index fall back to a background enumeration walk (cancellable, streaming results).
+- **Context menu:** Open, Open With ▸, Open in New Tab, Quick Look, Get Info, Rename, Duplicate, Copy/Cut/Paste, Copy Path, Move to Trash, Pin to Sidebar, Share ▸, Services ▸. No Finder Sync extension items / Quick Actions. Menu bar mirrors all commands with current bindings.
+- **Edge policies:** protected locations → clear error, no admin escalation. iCloud items not downloaded → cloud badge in Name cell; copying them triggers download (shown in progress). Get Info "Open With" changes the default app for that file type ("Change All"), per-file choice is via Open With ▸.
+
+## 11. Left to the builder
+
+Exact visual spacing (match Finder), icon caching strategy, internal module layout within targets, test fixture contents, wording of dialogs, app name/icon proposal (to confirm with user).
