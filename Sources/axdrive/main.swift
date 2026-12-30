@@ -1,10 +1,10 @@
-// Dev-only driver for the UI checks: launches Explorer and drives it through accessibility.
+// Dev-only driver for the UI checks: launches MacExplorer and drives it through accessibility.
 import AppKit
 import ApplicationServices
 import Foundation
 
 let usage = """
-usage: axdrive run <scenario.json> --app <Explorer.app> --fixtures <dir>
+usage: axdrive run <scenario.json> --app <MacExplorer.app> --fixtures <dir>
        axdrive check-permissions
 """
 

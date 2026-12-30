@@ -17,12 +17,21 @@ app:
 
 # make run ARGS='--open /tmp'
 run: app
-	open build/Explorer.app --args $(ARGS)
+	open build/MacExplorer.app --args $(ARGS)
 
 install: app
 	mkdir -p ~/Applications
-	rm -rf ~/Applications/Explorer.app
-	cp -R build/Explorer.app ~/Applications/
+	@# Removes the copy installed under the old name, but no one else's Explorer.app.
+	id=$$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' ~/Applications/Explorer.app/Contents/Info.plist 2>/dev/null); \
+	if [ "$$id" = local.explorer.app ]; then rm -rf ~/Applications/Explorer.app; fi
+	rm -rf ~/Applications/MacExplorer.app
+	cp -R build/MacExplorer.app ~/Applications/
+
+# Redraws Resources/AppIcon.icns.
+icon:
+	mkdir -p build/screens
+	swift scripts/make-icon.swift build/AppIcon.iconset build/screens/icon-1024.png
+	iconutil -c icns build/AppIcon.iconset -o Resources/AppIcon.icns
 
 fixtures:
 	./scripts/make-fixtures.sh
@@ -38,4 +47,4 @@ clean:
 	[ ! -d build/fixtures/Locked ] || chmod 755 build/fixtures/Locked
 	rm -rf build .build
 
-.PHONY: test app run install fixtures ui-check bench clean
+.PHONY: test app run install iconfixtures ui-check bench clean

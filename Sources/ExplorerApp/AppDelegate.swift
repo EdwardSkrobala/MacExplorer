@@ -51,7 +51,12 @@ import AppKit
 
     private func makeAppMenu() -> NSMenu {
         let menu = NSMenu()
-        menu.addItem(withTitle: "Hide Explorer", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        menu.addItem(
+            withTitle: "About MacExplorer",
+            action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: ""
+        )
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Hide MacExplorer",action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         let others = menu.addItem(
             withTitle: "Hide Others", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h"
         )
@@ -60,7 +65,7 @@ import AppKit
             withTitle: "Show All", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: ""
         )
         menu.addItem(.separator())
-        menu.addItem(withTitle: "Quit Explorer", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        menu.addItem(withTitle: "Quit MacExplorer", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         return menu
     }
 

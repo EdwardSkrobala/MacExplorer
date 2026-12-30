@@ -1,5 +1,5 @@
 #!/bin/bash
-# Runs UITests/scenarios/*.json (or SCENARIO=name) against build/Explorer.app.
+# Runs UITests/scenarios/*.json (or SCENARIO=name) against build/MacExplorer.app.
 # Exit code: number of failed scenarios (at most 63), or 64 if none could run
 # (axdrive does not build, or Accessibility is not granted).
 # `make` itself exits 2 on any of these and shows this code as "Error N".
@@ -20,6 +20,6 @@ fi
 
 failures=0
 for scenario in "${scenarios[@]}"; do
-    "$AXDRIVE" run "$scenario" --app build/Explorer.app --fixtures build/fixtures || failures=$((failures + 1))
+    "$AXDRIVE" run "$scenario" --app build/MacExplorer.app --fixtures build/fixtures || failures=$((failures + 1))
 done
 exit $((failures < CANNOT_RUN ? failures : CANNOT_RUN - 1))

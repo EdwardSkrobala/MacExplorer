@@ -1,10 +1,10 @@
 #!/bin/bash
-# Measures build/Explorer.app against the performance budgets and prints a table.
+# Measures build/MacExplorer.app against the performance budgets and prints a table.
 # Needs an unlocked GUI session. Exit code 1 if any budget fails, 2 if it cannot measure.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-APP=build/Explorer.app
+APP=build/MacExplorer.app
 RUNS=5
 OUT=build/bench
 SMALL="$PWD/build/fixtures"
