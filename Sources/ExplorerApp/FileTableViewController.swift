@@ -85,6 +85,9 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
         table.columnAutoresizingStyle = .firstColumnOnlyAutoresizingStyle
         table.sortDescriptors = [NSSortDescriptor(key: state.sort.key.rawValue, ascending: state.sort.ascending)]
         table.setAccessibilityIdentifier("fileTable")
+        // Folders can be dragged to the sidebar, not yet out of the app.
+        table.setDraggingSourceOperationMask(.link, forLocal: true)
+        table.setDraggingSourceOperationMask([], forLocal: false)
         table.dataSource = self
         table.delegate = self
         table.target = self
@@ -206,6 +209,12 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
 
     func numberOfRows(in tableView: NSTableView) -> Int {
         items.count
+    }
+
+    func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> (any NSPasteboardWriting)? {
+        guard items[row].isDirectory else { return nil }
+        // Spelled as a folder, which a symlink to one is not; the sidebar goes by that.
+        return URL(filePath: items[row].url.path, directoryHint: .isDirectory) as NSURL
     }
 
     func tableView(_ tableView: NSTableView, sortDescriptorsDidChange oldDescriptors: [NSSortDescriptor]) {

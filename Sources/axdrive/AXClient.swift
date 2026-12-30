@@ -75,6 +75,27 @@ struct AXClient {
         return firstText(in: row)
     }
 
+    /// The row of a table or outline whose title, or else first text, is `title`.
+    func row(titled title: String, in table: AXUIElement) -> AXUIElement? {
+        (attribute(table, kAXRowsAttribute) as? [AXUIElement])?.first {
+            attribute($0, kAXTitleAttribute) as? String == title || firstText(in: $0) == title
+        }
+    }
+
+    /// Selects a row as a click would; rows have no press action.
+    func select(_ row: AXUIElement) -> Bool {
+        AXUIElementSetAttributeValue(row, kAXSelectedAttribute as CFString, kCFBooleanTrue) == .success
+    }
+
+    /// True if the element is marked hidden or takes no room.
+    func isHidden(_ element: AXUIElement) -> Bool {
+        if attribute(element, kAXHiddenAttribute) as? Bool == true { return true }
+        guard let value = attribute(element, kAXSizeAttribute), CFGetTypeID(value) == AXValueGetTypeID()
+        else { return false }
+        var size = CGSize.zero
+        return AXValueGetValue(value as! AXValue, .cgSize, &size) && size.width < 1
+    }
+
     func press(_ element: AXUIElement) -> Bool {
         let result = AXUIElementPerformAction(element, kAXPressAction as CFString)
         // A press that opens a menu does not return until the menu closes, and times out.

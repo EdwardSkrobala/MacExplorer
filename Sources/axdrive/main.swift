@@ -179,6 +179,19 @@ struct Runner {
             }
             guard let target, client.press(target) else { throw ScenarioError("cannot press \(id)") }
             settle()
+        case .clickRow(let id, let title):
+            var target: AXUIElement?
+            try expect(id) {
+                target = client.row(titled: title, in: $0)
+                return target == nil ? "\(id) has no row \"\(title)\"" : nil
+            }
+            guard let target, client.select(target) else { throw ScenarioError("cannot select \(title) in \(id)") }
+            settle()
+        case .assertHidden(let id):
+            try eventually(step.timeoutMs) { deadline in
+                guard let element = client.find(id, deadline: deadline), !client.isHidden(element) else { return nil }
+                return "\(id) is still shown"
+            }
         case .type(let text):
             try keys.type(text)
             settle()
