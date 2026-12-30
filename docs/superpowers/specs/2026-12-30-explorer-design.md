@@ -115,7 +115,7 @@ Persistence: `UserDefaults` (columns, sort, sidebar state, hidden files, pinned 
 All agent-runnable from the terminal; each script exits non-zero on failure.
 
 - `make test` → `swift test` (Swift Testing) for `ExplorerCore`. File-op tests run in per-test temp directories, cover: conflicts, cancel mid-copy, cross-volume move (via a temporary APFS disk image created with `hdiutil`, tagged slow), undo/redo of every op, symlinks, permission-denied, names with unicode/emoji/leading dots, 10 000-file folders.
-- `make app` → release build + assemble `build/Explorer.app` (Info.plist, icon, ad-hoc `codesign`).
+- `make app` → release build + assemble `build/MacExplorer.app` (Info.plist, icon, ad-hoc `codesign`).
 - `make run` → build and launch.
 - `make ui-check` → launches the app on a fixture folder (`scripts/make-fixtures.sh`), runs `axdrive` scenario files (JSON: keystrokes, clicks by accessibility identifier, assertions on AX values/row counts/focused element), saves `screencapture` PNGs to `build/screens/` for visual review. Requires one-time Accessibility permission for the terminal.
 - `make bench` → measures launch time, 10k-folder listing, idle memory (`footprint`/`vmmap`), bundle size against §5 budgets.
@@ -137,7 +137,7 @@ Definition of done per feature: unit tests (core) + a ui-check scenario (UI) + b
 - **(User decision) Default folder viewer:** app registers as `NSFileViewer` / handler for `public.folder` (opt-in toggle in Settings + first-launch prompt, with "Restore Finder" one-click revert). Handles open-folder and reveal-and-select requests from other apps (`activateFileViewerSelecting`, `open <dir>`).
 - **(User decision) Tabs: Explorer-style.** Custom tab strip at the top of the window in the titlebar area (`NSWindow` with full-size content view, hidden title, traffic lights inline), nav row (‹ › ↑ ⌄ │ breadcrumb │ search) directly beneath it. Native `NSWindow` tabbing is **not** used; tabs are app-managed views inside one window; dragging a tab out creates a new window. ⌘T/⌘W/Ctrl+Tab/⌘1–9 behave as in §2.
 - **(User decision) UI automation allowed:** `make ui-check` may drive keyboard/mouse in the live session (~1–2 min per run) and take screenshots. Terminal/VS Code gets Accessibility + Screen Recording once. A Fable agent reviews screenshots against Finder for native look at the end of each milestone; user reviews at milestone end.
-- **Signing:** stable self-signed certificate ("Explorer Local Dev") in the login keychain, created by `scripts/setup-signing.sh`, so FDA/Accessibility grants survive rebuilds. App installed to `~/Applications/Explorer.app` by `make install`.
+- **Signing:** ad-hoc (`codesign -s -`); the user could not grant a keychain signing identity, so the optional `scripts/setup-signing.sh` path (`EXPLORER_SIGN_IDENTITY`) stays opt-in. Cost: the app's own privacy grants (e.g. Full Disk Access) reset after rebuilds. App installed to `~/Applications/MacExplorer.app` by `make install` (removes an older `Explorer.app` copy).
 - **Replace / undo safety:** "Replace" moves the existing target to Trash (undoable). Undo of copy/duplicate/new folder moves created items to Trash, never hard-deletes. Undo stack is app-wide (like Finder), in-memory only, not restored after relaunch. Permanent delete is not undoable and always confirms.
 - **Cross-volume move verify:** per file size + item count check before deleting source; no checksum. Source deleted file-by-file only after its copy is complete.
 - **Lifecycle:** regular app with Dock icon; stays running with no windows (hotkey works); launch-at-login starts hidden; windows/tabs and their folders restored on launch.
@@ -149,7 +149,7 @@ Definition of done per feature: unit tests (core) + a ui-check scenario (UI) + b
 
 Exact visual spacing (match Finder), icon caching strategy, internal module layout within targets, test fixture contents, wording of dialogs, app name/icon details beyond §11.
 
-## 11. Name and icon (user decision, 2026-12-30)
+## 11a. Name and icon (user decision, 2026-12-30)
 
 - **Name:** MacExplorer — Dock, menu bar, About, window title fallback, bundle name `MacExplorer.app`. Internal module/target names may stay `Explorer*`.
 - **Icon:** original artwork, no Apple or Microsoft artwork. Standard macOS rounded-square icon; background split vertically like Finder's palette — light sky blue (~#6EC3F4) left, deep blue (~#1E6FD9) right, soft gradient and standard shadow; centred white straight-on 2×2 four-pane window grid crossing the split. No face, no tilted/multicolour logo, no wordmark. Drawn in Swift (CoreGraphics) by a dev script and rendered to `.icns` at all sizes; no third-party tools.
