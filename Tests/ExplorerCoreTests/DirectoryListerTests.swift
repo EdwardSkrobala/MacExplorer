@@ -14,6 +14,7 @@ private func items(in folder: URL, showHidden: Bool = false) throws -> [String: 
 @Suite struct DirectoryListerTests {
     @Test func listsFilesAndFolders() throws {
         let tmp = try TempDir()
+        defer { tmp.remove() }
         try tmp.dir("A")
         try tmp.file("b.txt", bytes: 10)
 
@@ -34,6 +35,7 @@ private func items(in folder: URL, showHidden: Bool = false) throws -> [String: 
 
     @Test func hidesDotFilesUnlessShowHidden() throws {
         let tmp = try TempDir()
+        defer { tmp.remove() }
         try tmp.file(".secret")
 
         #expect(try items(in: tmp.url, showHidden: false).isEmpty)
@@ -43,6 +45,7 @@ private func items(in folder: URL, showHidden: Bool = false) throws -> [String: 
 
     @Test func packageIsNotDirectory() throws {
         let tmp = try TempDir()
+        defer { tmp.remove() }
         try tmp.dir("Foo.app")
 
         let app = try #require(try items(in: tmp.url)["Foo.app"])
@@ -53,6 +56,7 @@ private func items(in folder: URL, showHidden: Bool = false) throws -> [String: 
 
     @Test func symlinkToFolderIsDirectory() throws {
         let tmp = try TempDir()
+        defer { tmp.remove() }
         try tmp.dir("target")
         try tmp.symlink("link", to: "target")
 
@@ -67,6 +71,7 @@ private func items(in folder: URL, showHidden: Bool = false) throws -> [String: 
 
     @Test func listingThroughSymlinkKeepsLinkPath() throws {
         let tmp = try TempDir()
+        defer { tmp.remove() }
         let target = try tmp.dir("target")
         try Data().write(to: target.appending(path: "inside.txt"))
         let link = try tmp.symlink("link", to: "target")
@@ -78,6 +83,7 @@ private func items(in folder: URL, showHidden: Bool = false) throws -> [String: 
 
     @Test func brokenSymlinkListed() throws {
         let tmp = try TempDir()
+        defer { tmp.remove() }
         try tmp.symlink("dangling", to: "nowhere")
 
         let link = try #require(try items(in: tmp.url)["dangling"])
@@ -89,6 +95,7 @@ private func items(in folder: URL, showHidden: Bool = false) throws -> [String: 
 
     @Test func missingFolderThrowsNotFound() throws {
         let tmp = try TempDir()
+        defer { tmp.remove() }
         let missing = tmp.url.appending(path: "missing", directoryHint: .isDirectory)
 
         #expect(throws: ListingError.notFound(missing)) {
@@ -98,6 +105,7 @@ private func items(in folder: URL, showHidden: Bool = false) throws -> [String: 
 
     @Test func fileThrowsNotADirectory() throws {
         let tmp = try TempDir()
+        defer { tmp.remove() }
         let file = try tmp.file("plain.txt")
 
         #expect(throws: ListingError.notADirectory(file)) {
@@ -107,6 +115,7 @@ private func items(in folder: URL, showHidden: Bool = false) throws -> [String: 
 
     @Test func unreadableFolderThrowsAccessDenied() throws {
         let tmp = try TempDir()
+        defer { tmp.remove() }
         let locked = try tmp.dir("Locked")
         let path = locked.path(percentEncoded: false)
         try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: path)
@@ -119,17 +128,21 @@ private func items(in folder: URL, showHidden: Bool = false) throws -> [String: 
 
     @Test func oddNamesRoundTrip() throws {
         let tmp = try TempDir()
+        defer { tmp.remove() }
         let names = ["e\u{301}cole", "🙂.txt", ".x", String(repeating: "a", count: 255)]
         for name in names { try tmp.file(name) }
 
         let listed = try DirectoryLister.list(tmp.url, showHidden: true).map(\.name)
 
         #expect(listed.count == names.count)
-        for name in names { #expect(listed.contains(name)) }
+        // String == ignores normalisation, so compare scalars to prove NFD survives.
+        let listedScalars = Set(listed.map { Array($0.unicodeScalars) })
+        for name in names { #expect(listedScalars.contains(Array(name.unicodeScalars))) }
     }
 
     @Test func colonOnDiskIsDisplayedAsSlash() throws {
         let tmp = try TempDir()
+        defer { tmp.remove() }
         try tmp.file("a:b")
 
         #expect(try DirectoryLister.list(tmp.url, showHidden: false).map(\.name) == ["a/b"])
@@ -137,6 +150,7 @@ private func items(in folder: URL, showHidden: Bool = false) throws -> [String: 
 
     @Test func namesMatchFinderDisplayNames() throws {
         let tmp = try TempDir()
+        defer { tmp.remove() }
         var hidden = try tmp.file("hidden.txt")
         var values = URLResourceValues()
         values.hasHiddenExtension = true
@@ -151,10 +165,22 @@ private func items(in folder: URL, showHidden: Bool = false) throws -> [String: 
         }
         #expect(try items(in: tmp.url)["hidden.txt"]?.name == "hidden")
     }
+}
 
-    @Test(.tags(.slow)) func tenThousandEntriesUnder500ms() throws {
+/// Timing tests, serialized so they don't compete with each other for the disk.
+@Suite(.serialized, .tags(.slow)) struct DirectoryListerPerformanceTests {
+    @Test func tenThousandEntriesUnder500ms() throws {
+        try expectFastListing { tmp, i in try tmp.file("file\(i)") }
+    }
+
+    @Test func tenThousandDirectoriesUnder500ms() throws {
+        try expectFastListing { tmp, i in try tmp.dir("dir\(i)") }
+    }
+
+    private func expectFastListing(_ make: (TempDir, Int) throws -> Void) throws {
         let tmp = try TempDir()
-        for i in 0..<10_000 { try tmp.file("file\(i)") }
+        defer { tmp.remove() }
+        for i in 0..<10_000 { try make(tmp, i) }
 
         var count = 0
         let elapsed = try ContinuousClock().measure {

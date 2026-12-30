@@ -17,7 +17,7 @@ private func item(
 }
 
 private func names(_ items: [FileItem], _ key: SortKey, ascending: Bool = true, foldersFirst: Bool = true) -> [String] {
-    items.sorted(by: SortDescriptor(key: key, ascending: ascending, foldersFirst: foldersFirst)).map(\.name)
+    items.sorted(by: FileSortDescriptor(key: key, ascending: ascending, foldersFirst: foldersFirst)).map(\.name)
 }
 
 @Suite struct SortingTests {
@@ -26,7 +26,7 @@ private func names(_ items: [FileItem], _ key: SortKey, ascending: Bool = true, 
     }
 
     @Test func defaultDescriptor() {
-        #expect(SortDescriptor.default == SortDescriptor(key: .name, ascending: true, foldersFirst: true))
+        #expect(FileSortDescriptor.default == FileSortDescriptor(key: .name, ascending: true, foldersFirst: true))
     }
 
     @Test func foldersFirst() {
@@ -52,5 +52,22 @@ private func names(_ items: [FileItem], _ key: SortKey, ascending: Bool = true, 
     @Test func kindThenName() {
         let items = [item("b", kind: "Text"), item("c", kind: "Image"), item("a", kind: "Text")]
         #expect(names(items, .kind) == ["c", "a", "b"])
+    }
+
+    @Test func oddNamesSortLikeFinder() {
+        let odd = ["z", "e\u{301}cole", "🙂.txt", ".x", "eclair", "file10", "file2"]
+        let expected = odd.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        let sorted = names(odd.map { item($0) }, .name)
+        #expect(sorted.map { Array($0.unicodeScalars) } == expected.map { Array($0.unicodeScalars) })
+    }
+
+    @Test func descendingDateWithNil() {
+        let items = [
+            item("old", modified: 100), item("none"), item("new", modified: 200),
+            item("dir", folder: true),
+        ]
+        // Folders stay on top. Nil sorts as the largest value, so descending puts it
+        // first among files (ascending puts it last).
+        #expect(names(items, .dateModified, ascending: false) == ["dir", "none", "new", "old"])
     }
 }

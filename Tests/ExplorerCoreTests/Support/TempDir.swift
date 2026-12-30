@@ -1,6 +1,7 @@
 import Foundation
 
-/// A unique temporary directory, removed when the instance is deallocated.
+/// A unique temporary directory, removed by `remove()`.
+/// Tests call it with `defer`, so cleanup never depends on `deinit` timing.
 final class TempDir {
     let url: URL
 
@@ -10,7 +11,7 @@ final class TempDir {
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
     }
 
-    deinit {
+    func remove() {
         try? FileManager.default.removeItem(at: url)
     }
 

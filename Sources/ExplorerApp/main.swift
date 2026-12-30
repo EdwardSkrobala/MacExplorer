@@ -1,3 +1,3 @@
 import ExplorerCore
 
-print("Explorer \(ExplorerCore.version)")
+print("Explorer \(ExplorerCoreInfo.version)")

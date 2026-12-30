@@ -4,7 +4,7 @@ public enum SortKey: String, Sendable, Codable, CaseIterable {
     case name, dateModified, kind, size
 }
 
-public struct SortDescriptor: Sendable, Codable, Equatable {
+public struct FileSortDescriptor: Sendable, Codable, Equatable {
     public var key: SortKey
     public var ascending: Bool
     public var foldersFirst: Bool
@@ -15,11 +15,11 @@ public struct SortDescriptor: Sendable, Codable, Equatable {
         self.foldersFirst = foldersFirst
     }
 
-    public static let `default` = SortDescriptor(key: .name, ascending: true, foldersFirst: true)
+    public static let `default` = FileSortDescriptor(key: .name, ascending: true, foldersFirst: true)
 }
 
 extension Array where Element == FileItem {
-    public func sorted(by d: SortDescriptor) -> [FileItem] {
+    public func sorted(by d: FileSortDescriptor) -> [FileItem] {
         sorted { a, b in
             // Folders stay on top in both directions.
             if d.foldersFirst, a.isDirectory != b.isDirectory { return a.isDirectory }
