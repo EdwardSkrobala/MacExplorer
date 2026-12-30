@@ -29,6 +29,8 @@ import ExplorerCore
     }
 
     var onChange: (() -> Void)?
+    /// A load's listing has just been published; `detailed` if it is the one with metadata.
+    var onListed: ((_ detailed: Bool) -> Void)?
     /// A file to select in the folder that is already listed.
     var onReveal: ((URL) -> Void)?
     /// The user tried to open a symlink whose target is gone. The window that owns us says so.
@@ -78,8 +80,10 @@ import ExplorerCore
             if namesFirst {
                 async let names = Self.list(folder, showHidden: showHidden, sort: sort, detailed: false)
                 guard await apply(await names, of: folder, sortedBy: sort, generation: generation) else { return }
+                onListed?(false)
             }
-            _ = await apply(await full, of: folder, sortedBy: sort, generation: generation)
+            guard await apply(await full, of: folder, sortedBy: sort, generation: generation) else { return }
+            onListed?(true)
         }
     }
 

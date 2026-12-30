@@ -31,8 +31,11 @@ fixtures:
 ui-check: app fixtures
 	./scripts/ui-check.sh
 
+bench: app fixtures
+	./scripts/bench.sh
+
 clean:
 	[ ! -d build/fixtures/Locked ] || chmod 755 build/fixtures/Locked
 	rm -rf build .build
 
-.PHONY: test app run install fixtures ui-check clean
+.PHONY: test app run install fixtures ui-check bench clean

@@ -39,6 +39,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         state.onReveal = { [weak self] in self?.fileTable.select($0) }
         state.onBrokenLink = { [weak self] in self?.showBrokenLinkAlert() }
         setUpCommands()
+        if let bench = BenchProbe() {
+            state.onListed = { [weak window] detailed in
+                if let window { bench.listed(detailed: detailed, in: window) }
+            }
+        }
         state.reload()
         loadRootName()
     }
