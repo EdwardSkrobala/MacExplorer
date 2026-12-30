@@ -12,4 +12,19 @@ test:
 	swift test $(TEST_FLAGS) --skip PerformanceTests
 	swift test $(TEST_FLAGS) --filter PerformanceTests --no-parallel
 
-.PHONY: test
+app:
+	./scripts/bundle.sh
+
+# make run ARGS='--open /tmp'
+run: app
+	open build/Explorer.app --args $(ARGS)
+
+install: app
+	mkdir -p ~/Applications
+	rm -rf ~/Applications/Explorer.app
+	cp -R build/Explorer.app ~/Applications/
+
+clean:
+	rm -rf build .build
+
+.PHONY: test app run install clean
