@@ -171,7 +171,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
 
     private func showItemCount() {
         // Nothing to count until something has been listed.
-        if state.listedFolder != nil { statusBar.showItemCount(state.items.count) }
+        if state.listedFolder != nil {
+            statusBar.showItemCount(state.listingError == nil ? state.items.count : nil)
+        }
     }
 
     private func setUpCommands() {
@@ -211,7 +213,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
                 self?.statusBar.refreshFreeSpace()
             },
             .toggleSidebar: { [weak self] in self?.split.toggle() },
-            .toggleHiddenFiles: { [weak self] in self?.state.showHidden.toggle() },
+            .toggleHiddenFiles: { [weak self] in
+                // The user's own doing, like a refresh: what is left of their selection is theirs.
+                self?.fileTable.willRefresh()
+                self?.state.showHidden.toggle()
+            },
             .moveToTrash: { [weak self] in self?.withTarget { self?.operations.moveToTrash($0) } },
             .deletePermanently: { [weak self] in self?.withTarget { self?.operations.deletePermanently($0) } },
             .duplicate: { [weak self] in self?.withTarget { self?.operations.duplicate($0) } },

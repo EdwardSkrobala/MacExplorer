@@ -8,8 +8,7 @@
     {"assertValue": {"id": "statusSelection", "contains": "1 item selected"}},
     {"assertValue": {"id": "statusSelection", "contains": "4 bytes"}},
     {"key": "a", "mods": ["command"]},
-    {"assertValue": {"id": "statusSelection", "contains": "9 items selected"}},
-    {"assertValue": {"id": "statusSelection", "contains": "bytes"}},
+    {"assertValue": {"id": "statusSelection", "equals": "9 items selected  179 bytes"}},
     {"assertValue": {"id": "statusFree", "contains": "available on"}},
     {"screenshot": "status"}
   ]

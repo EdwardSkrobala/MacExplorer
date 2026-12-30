@@ -200,6 +200,26 @@ private func items(in folder: URL, showHidden: Bool = false) throws -> [String: 
         for name in names { #expect(listedScalars.contains(Array(name.unicodeScalars))) }
     }
 
+    @Test func entriesThatVanishMidListingAreLeftOut() throws {
+        let tmp = try TempDir()
+        defer { tmp.remove() }
+        let kept = try tmp.file("kept")
+        let gone = tmp.url.appending(path: "gone")
+        for keys in [DirectoryLister.nameKeys, [.isDirectoryKey, .localizedTypeDescriptionKey]] {
+            let items = try DirectoryLister.items(for: [kept, gone], in: tmp.url, keys: keys)
+            #expect(items.map(\.name) == ["kept"])
+        }
+    }
+
+    @Test func aFolderThatVanishesMidListingIsNotFoundRatherThanEmpty() throws {
+        let tmp = try TempDir()
+        defer { tmp.remove() }
+        let folder = tmp.url.appending(path: "gone", directoryHint: .isDirectory)
+        #expect(throws: ListingError.notFound(folder)) {
+            try DirectoryLister.items(for: [folder.appending(path: "a")], in: folder, keys: DirectoryLister.nameKeys)
+        }
+    }
+
     @Test func listNamesMatchesListWithoutMetadata() throws {
         let tmp = try TempDir()
         defer { tmp.remove() }
