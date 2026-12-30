@@ -9,12 +9,22 @@ public struct VolumeInfo: Sendable, Equatable {
         // Free space changes, so nothing cached on the URL will do.
         var url = url
         url.removeAllCachedResourceValues()
-        let values = try url.resourceValues(
-            forKeys: [.volumeLocalizedNameKey, .volumeAvailableCapacityForImportantUsageKey]
-        )
+        let values = try url.resourceValues(forKeys: [
+            .volumeLocalizedNameKey, .volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey,
+        ])
         guard let name = values.volumeLocalizedName,
-              let available = values.volumeAvailableCapacityForImportantUsage
+              let available = availableBytes(
+                  importantUsage: values.volumeAvailableCapacityForImportantUsage,
+                  plain: values.volumeAvailableCapacity
+              )
         else { throw CocoaError(.fileReadUnknown) }
         return VolumeInfo(name: name, availableBytes: available)
+    }
+
+    /// The capacity for important usage counts purgeable space, but some volumes report it as
+    /// zero or not at all.
+    static func availableBytes(importantUsage: Int64?, plain: Int?) -> Int64? {
+        if let importantUsage, importantUsage > 0 { return importantUsage }
+        return plain.map(Int64.init) ?? importantUsage
     }
 }

@@ -107,6 +107,19 @@ private func watch(_ folder: URL) async throws -> (FolderWatcher, Recorder) {
         #expect(try await recorder.receives(.folderGone))
     }
 
+    @Test func ancestorRenameReportsGone() async throws {
+        let tmp = try TempDir()
+        defer { tmp.remove() }
+        let a = try tmp.dir("a")
+        let b = try tmp.dir("a/b")
+        let (watcher, recorder) = try await watch(b)
+        defer { watcher.stop() }
+
+        try FileManager.default.moveItem(at: a, to: tmp.url.appending(path: "moved"))
+
+        #expect(try await recorder.receives(.folderGone))
+    }
+
     @Test func stopSilences() async throws {
         let tmp = try TempDir()
         defer { tmp.remove() }

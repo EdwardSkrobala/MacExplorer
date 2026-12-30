@@ -38,7 +38,7 @@ public final class FolderWatcher: @unchecked Sendable {
         }
     }
 
-    /// No callback begins after this returns, though one already running may still be finishing.
+    /// Stops further events. A handler already in flight may still run after this returns.
     public func stop() {
         lock.withLock {
             guard let watch else { return }
@@ -106,10 +106,18 @@ private final class Watch: @unchecked Sendable {
         guard let stream = FSEventStreamCreate(
             nil, callback, &context, [path] as CFArray,
             FSEventStreamEventId(kFSEventStreamEventIdSinceNow), latency,
-            FSEventStreamCreateFlags(kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagNoDefer)
-        ) else { return }
+            FSEventStreamCreateFlags(
+                kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagNoDefer
+                    // Also reports the renaming of an ancestor.
+                    | kFSEventStreamCreateFlagWatchRoot
+            )
+        ) else {
+            os_log(.error, "FSEventStreamCreate failed for %{private}@", path)
+            return
+        }
         FSEventStreamSetDispatchQueue(stream, queue)
         guard FSEventStreamStart(stream) else {
+            os_log(.error, "FSEventStreamStart failed for %{private}@", path)
             FSEventStreamInvalidate(stream)
             FSEventStreamRelease(stream)
             return
@@ -130,11 +138,16 @@ private final class Watch: @unchecked Sendable {
         for (eventPath, flags) in events {
             // Events were dropped, so anything may have changed.
             if flags & FSEventStreamEventFlags(kFSEventStreamEventFlagMustScanSubDirs) != 0 { changed = true }
-            if eventPath == path || eventPath == path + "/" {
+            if flags & FSEventStreamEventFlags(kFSEventStreamEventFlagRootChanged) != 0 {
+                if isGone {
+                    deliver(.folderGone)
+                    return
+                }
+                changed = true
+            } else if eventPath == path || eventPath == path + "/" {
                 let moved = kFSEventStreamEventFlagItemRemoved | kFSEventStreamEventFlagItemRenamed
                 // The flags accumulate, so ask whether it is really gone.
-                var info = stat()
-                if flags & FSEventStreamEventFlags(moved) != 0, lstat(path, &info) != 0, errno == ENOENT {
+                if flags & FSEventStreamEventFlags(moved) != 0, isGone {
                     deliver(.folderGone)
                     return
                 }
@@ -144,6 +157,12 @@ private final class Watch: @unchecked Sendable {
             }
         }
         if changed { deliver(.contentsChanged) }
+    }
+
+    /// Whether there is nothing at the watched path.
+    private var isGone: Bool {
+        var info = stat()
+        return lstat(path, &info) != 0 && errno == ENOENT
     }
 
     /// Calls the handler now, or once `latency` has passed since it was last called.
@@ -157,8 +176,10 @@ private final class Watch: @unchecked Sendable {
         if let lastDelivery, now < lastDelivery + latency {
             pending = event
             queue.asyncAfter(deadline: lastDelivery + latency) { [self] in
-                guard let event = pending else { return }
+                guard var event = pending else { return }
                 pending = nil
+                // The folder may have come back while the event was held.
+                if event == .folderGone, !isGone { event = .contentsChanged }
                 call(event)
             }
         } else {

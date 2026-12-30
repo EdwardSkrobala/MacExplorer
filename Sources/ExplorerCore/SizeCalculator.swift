@@ -1,13 +1,20 @@
 import Foundation
 
 public enum SizeCalculator {
-    private static let keys: Set<URLResourceKey> = [.fileSizeKey, .isDirectoryKey]
+    private static let keys: Set<URLResourceKey> = [.fileSizeKey, .isDirectoryKey, .volumeIdentifierKey]
     private static let entriesPerCancellationCheck = 256
 
     /// Sum of logical file sizes (fileSizeKey) of the items; folders recursed (symlinks not followed,
-    /// packages recursed). What cannot be read is left out. A symlink counts as the link itself.
+    /// packages recursed, other volumes mounted inside them left out). What cannot be read is left out. A symlink counts as the link itself.
     /// Cooperative cancellation: throws CancellationError promptly (checks every 256 entries).
     @concurrent public static func totalSize(of urls: [URL]) async throws -> Int64 {
+        try await totalSize(of: urls, onEntry: {})
+    }
+
+    /// `onEntry` is called for each entry found inside a folder. For tests.
+    @concurrent static func totalSize(
+        of urls: [URL], onEntry: @Sendable () -> Void
+    ) async throws -> Int64 {
         var total: Int64 = 0
         var count = 0
         for url in urls {
@@ -25,6 +32,7 @@ public enum SizeCalculator {
                 at: url, includingPropertiesForKeys: Array(keys), options: [],
                 errorHandler: { _, _ in true }
             ) else { continue }
+            let volume = values.volumeIdentifier
             var more = true
             while more {
                 if count % entriesPerCancellationCheck == 0 { try Task.checkCancellation() }
@@ -35,7 +43,12 @@ public enum SizeCalculator {
                         return
                     }
                     count += 1
+                    onEntry()
                     let values = try? entry.resourceValues(forKeys: keys)
+                    if let volume, let other = values?.volumeIdentifier, !volume.isEqual(other) {
+                        enumerator.skipDescendants()
+                        return
+                    }
                     if values?.isDirectory != true { total += Int64(values?.fileSize ?? 0) }
                 }
             }
