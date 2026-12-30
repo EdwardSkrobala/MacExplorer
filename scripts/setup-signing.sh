@@ -1,5 +1,6 @@
 #!/bin/bash
-# Optional: creates a self-signed identity that bundle.sh prefers over ad-hoc. Safe to run repeatedly.
+# Optional: creates a self-signed code-signing identity. Safe to run repeatedly.
+# bundle.sh signs ad-hoc unless you opt in: EXPLORER_SIGN_IDENTITY="Explorer Local Dev" make app
 # A stable identity keeps macOS privacy grants across rebuilds.
 set -euo pipefail
 
