@@ -108,7 +108,11 @@ import os
         let folder = history.current
         // Whether it has changed or gone, the listing is what tells.
         let watcher = FolderWatcher(folder: folder) { [weak self] _ in
-            Task { @MainActor in self?.folderChanged(watch: watch) }
+            Task { @MainActor in
+                // One that was on its way when the watcher was replaced says nothing.
+                guard let self, watch == self.watch else { return }
+                self.folderChanged()
+            }
         }
         watcher.start()
         self.watcher = watcher
@@ -116,8 +120,7 @@ import os
     }
 
     /// One load at a time for changes; those that arrive meanwhile are covered by one more.
-    private func folderChanged(watch: Int) {
-        guard watch == self.watch else { return }
+    func folderChanged() {
         if listings.isEmpty { load() } else { hasChanged = true }
     }
 

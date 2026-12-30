@@ -120,6 +120,29 @@ private func watch(_ folder: URL) async throws -> (FolderWatcher, Recorder) {
         #expect(try await recorder.receives(.folderGone))
     }
 
+    @Test func aMissingFolderIsNoticedWhenItAppears() async throws {
+        let tmp = try TempDir()
+        defer { tmp.remove() }
+        let folder = tmp.url.appending(path: "a/b", directoryHint: .isDirectory)
+        let (watcher, recorder) = try await watch(folder)
+        defer { watcher.stop() }
+        #expect(try await recorder.receives(.folderGone))
+
+        // One level at a time, so that the watcher has to follow.
+        try tmp.dir("a")
+        try await Task.sleep(for: .seconds(1))
+        #expect(!recorder.events.contains(.contentsChanged))
+        try tmp.dir("a/b")
+        #expect(try await recorder.receives(.contentsChanged))
+
+        // And from then on it is the folder itself that is watched.
+        try await Task.sleep(for: .seconds(1))
+        let before = recorder.events.count
+        try tmp.file("a/b/x")
+        try await Task.sleep(for: .seconds(1))
+        #expect(recorder.events.count > before)
+    }
+
     @Test func stopSilences() async throws {
         let tmp = try TempDir()
         defer { tmp.remove() }

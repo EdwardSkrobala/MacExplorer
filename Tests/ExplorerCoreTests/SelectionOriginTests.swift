@@ -9,9 +9,16 @@ private let a = URL(filePath: "/a"), b = URL(filePath: "/b")
         #expect(SelectionOrigin.staysUsers(true, selected: [a, b], restored: [b, a], isRefresh: false))
     }
 
-    @Test func losingAnItemMakesItNotTheUsers() {
-        #expect(!SelectionOrigin.staysUsers(true, selected: [a, b], restored: [a], isRefresh: false))
+    @Test func whatIsLeftOfAUsersSelectionStaysTheUsers() {
+        #expect(SelectionOrigin.staysUsers(true, selected: [a, b], restored: [a], isRefresh: false))
+    }
+
+    @Test func losingEverythingMakesItNotTheUsers() {
         #expect(!SelectionOrigin.staysUsers(true, selected: [a], restored: [], isRefresh: false))
+    }
+
+    @Test func anItemThatWasNotSelectedMakesItNotTheUsers() {
+        #expect(!SelectionOrigin.staysUsers(true, selected: [a], restored: [a, b], isRefresh: false))
     }
 
     @Test func aRefreshKeepsAUsersSelection() {

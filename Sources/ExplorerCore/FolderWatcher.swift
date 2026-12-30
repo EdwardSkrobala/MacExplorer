@@ -8,7 +8,8 @@ import os
 public final class FolderWatcher: @unchecked Sendable {
     public enum Event: Sendable, Equatable {
         case contentsChanged
-        /// The watched folder was removed or renamed.
+        /// The watched folder was removed or renamed, or was not there to begin with. Its coming
+        /// back is reported as `contentsChanged`.
         case folderGone
     }
 
@@ -67,8 +68,13 @@ private final class Watch: @unchecked Sendable {
     private let queue: DispatchQueue
     private let handler: @Sendable (FolderWatcher.Event) -> Void
     private var stream: FSEventStreamRef?
-    /// The folder's real path, which is what FSEvents reports.
+    /// The path of the stream: the folder's real path, which is what FSEvents reports, or that of
+    /// the nearest folder above it while it is not there.
     private var path = ""
+    /// The watched folder, by its real path once it has had one.
+    private var target = ""
+    /// True while the folder is not there, and the stream is waiting for it.
+    private var isSeeking = false
     private var lastDelivery: DispatchTime?
     /// An event held back until `latency` has passed since the last one.
     private var pending: FolderWatcher.Event?
@@ -81,12 +87,49 @@ private final class Watch: @unchecked Sendable {
 
     func open(_ folder: URL) {
         guard !isStopped.withLock({ $0 }) else { return }
-        guard let resolved = realpath(folder.path(percentEncoded: false), nil) else {
+        target = folder.path(percentEncoded: false)
+        if let resolved = Self.realPath(target) {
+            target = resolved
+            startStream(on: resolved)
+        } else {
             deliver(.folderGone)
-            return
+            seek()
         }
-        path = String(cString: resolved)
-        free(resolved)
+    }
+
+    private static func realPath(_ path: String) -> String? {
+        guard let resolved = realpath(path, nil) else { return nil }
+        defer { free(resolved) }
+        return String(cString: resolved)
+    }
+
+    /// Moves the stream to the folder if it is there, and else to the nearest folder above it.
+    private func seek() {
+        isSeeking = true
+        while !isStopped.withLock({ $0 }) {
+            if let found = Self.realPath(target) {
+                isSeeking = false
+                target = found
+                close()
+                startStream(on: found)
+                deliver(.contentsChanged)
+                return
+            }
+            var above = (target as NSString).deletingLastPathComponent
+            while above != "/", Self.realPath(above) == nil {
+                above = (above as NSString).deletingLastPathComponent
+            }
+            let ancestor = Self.realPath(above) ?? above
+            if stream != nil, ancestor == path { return }
+            close()
+            startStream(on: ancestor)
+            // Look once more: it may have appeared before the stream was there to say so.
+            guard stream != nil else { return }
+        }
+    }
+
+    private func startStream(on folderPath: String) {
+        path = folderPath
 
         var context = FSEventStreamContext(
             version: 0,
@@ -139,6 +182,19 @@ private final class Watch: @unchecked Sendable {
     }
 
     private func receive(_ events: [(path: String, flags: FSEventStreamEventFlags)]) {
+        if isSeeking {
+            // Only what happens to the folder waited in, or directly in it, can bring the next one.
+            let rootOrDropped = FSEventStreamEventFlags(
+                kFSEventStreamEventFlagRootChanged | kFSEventStreamEventFlagMustScanSubDirs
+            )
+            if events.contains(where: {
+                $0.flags & rootOrDropped != 0 || $0.path == path || $0.path == path + "/"
+                    || ($0.path as NSString).deletingLastPathComponent == path
+            }) {
+                seek()
+            }
+            return
+        }
         var changed = false
         for (eventPath, flags) in events {
             // Events were dropped, so anything may have changed.
@@ -146,6 +202,7 @@ private final class Watch: @unchecked Sendable {
             if flags & FSEventStreamEventFlags(kFSEventStreamEventFlagRootChanged) != 0 {
                 if isGone {
                     deliver(.folderGone)
+                    seek()
                     return
                 }
                 changed = true
@@ -154,6 +211,7 @@ private final class Watch: @unchecked Sendable {
                 // The flags accumulate, so ask whether it is really gone.
                 if flags & FSEventStreamEventFlags(moved) != 0, isGone {
                     deliver(.folderGone)
+                    seek()
                     return
                 }
                 changed = true
@@ -167,7 +225,7 @@ private final class Watch: @unchecked Sendable {
     /// Whether there is nothing at the watched path.
     private var isGone: Bool {
         var info = stat()
-        return lstat(path, &info) != 0 && errno == ENOENT
+        return lstat(target, &info) != 0 && errno == ENOENT
     }
 
     /// Calls the handler now, or once `latency` has passed since it was last called.

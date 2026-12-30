@@ -1,5 +1,5 @@
+import AppKit
 import ExplorerCore
-import Foundation
 import Testing
 @testable import ExplorerApp
 
@@ -61,6 +61,96 @@ import Testing
 
         try FileManager.default.moveItem(at: moved, to: folder)
         #expect(try await eventually { state.listingError == nil && names(state) == ["x"] })
+    }
+
+    /// F5, or coming Back, while the folder is not there must not lose sight of it.
+    @Test func aReloadWhileGoneStillNoticesTheFolderReturning() async throws {
+        let parent = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: parent) }
+        let folder = parent.appending(path: "a", directoryHint: .isDirectory)
+        let moved = parent.appending(path: "b", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let state = BrowserState(start: folder, persists: false)
+        defer { state.stopWatching() }
+        state.reload()
+        #expect(try await eventually { state.listedFolder != nil })
+
+        try FileManager.default.moveItem(at: folder, to: moved)
+        #expect(try await eventually { isGone(state) })
+        state.reload()
+        try await Task.sleep(for: .seconds(1))
+        try FileManager.default.moveItem(at: moved, to: folder)
+
+        #expect(try await eventually { state.listingError == nil })
+    }
+
+    @Test func changesDuringALoadCauseExactlyOneMore() async throws {
+        let folder = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try await Task.sleep(for: .milliseconds(500))
+        let state = BrowserState(start: folder, persists: false)
+        defer { state.stopWatching() }
+        var loads = 0
+        state.onListed = { if $0 { loads += 1 } }
+
+        // Nothing of the load can be applied while these run.
+        state.reload()
+        for _ in 0..<5 { state.folderChanged() }
+        #expect(try await eventually { loads == 2 })
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(loads == 2)
+
+        // With no load running, a change starts one.
+        state.folderChanged()
+        #expect(try await eventually { loads == 3 })
+    }
+
+    @Test func liveChangesKeepSelectionAndScroll() async throws {
+        let folder = try makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        func file(_ name: String) -> URL { folder.appending(path: name) }
+        for i in 100..<200 { try Data().write(to: file("f\(i)")) }
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 900, height: 400),
+            styleMask: [.titled], backing: .buffered, defer: false
+        )
+        window.isReleasedWhenClosed = false
+        let state = BrowserState(start: folder, persists: false)
+        defer { state.stopWatching() }
+        let controller = FileTableViewController(state: state, persists: false)
+        controller.view.frame = window.contentLayoutRect
+        window.contentView?.addSubview(controller.view)
+        window.layoutIfNeeded()
+        state.onChange = { controller.update() }
+        let scroll = try #require(controller.view.subviews.compactMap { $0 as? NSScrollView }.first)
+        let table = try #require(scroll.documentView as? NSTableView)
+        state.reload()
+        #expect(try await eventually { table.numberOfRows == 100 })
+
+        func selected() -> [String] { table.selectedRowIndexes.map { state.items[$0].name } }
+        func isVisible(_ row: Int) -> Bool { table.rows(in: table.visibleRect).contains(row) }
+        table.selectRowIndexes([60, 61], byExtendingSelection: false)
+        table.scrollRowToVisible(70)
+        let origin = scroll.contentView.bounds.origin
+        #expect(origin.y > 0)
+        #expect(controller.isSelectionUsers)
+
+        try Data().write(to: file("z"))
+        try FileManager.default.removeItem(at: file("f100"))
+        #expect(try await eventually { names(state).last == "z" && names(state).first == "f101" })
+
+        #expect(selected() == ["f160", "f161"])
+        #expect(isVisible(59) && isVisible(60))
+        #expect(scroll.contentView.bounds.origin == origin)
+        #expect(controller.isSelectionUsers)
+
+        // What is left of the selection is still the user's.
+        try FileManager.default.removeItem(at: file("f161"))
+        #expect(try await eventually { !names(state).contains("f161") })
+
+        #expect(selected() == ["f160"])
+        #expect(controller.isSelectionUsers)
     }
 
     @Test func onlyTheCurrentFolderIsFollowed() async throws {
