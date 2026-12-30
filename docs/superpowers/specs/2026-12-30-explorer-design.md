@@ -176,3 +176,18 @@ Exact visual spacing (match Finder), icon caching strategy, internal module layo
     - ⌘C in Finder → ⌘V in MacExplorer copies the files; ⌥⌘V in MacExplorer moves them. ⌘C in MacExplorer → ⌘V in Finder copies (and ⌥⌘V in Finder moves). ⌘X in MacExplorer marks for move within MacExplorer only (Finder has no cut; Finder ⌘V of a MacExplorer cut copies). Copying files also puts their names as plain text for text fields.
     - Users who press Ctrl+C/Ctrl+V (Windows habit) can bind ⌃C/⌃V in Settings; defaults stay ⌘C/⌘V.
     - Verified by ui-check scenarios that drive Finder via AppleScript/AX (Finder window on a fixtures folder).
+
+## 14. Feature batch 3 (user request, 2026-12-30)
+
+29. **New Text Document** — context menu New ▸ Text Document and command bar; creates "New Text Document.txt" (numbered on conflict) and enters inline rename (M3).
+30. **New from template** — New ▸ lists files in `~/Library/Application Support/MacExplorer/Templates` (seeded on first run: text, Markdown, empty RTF); copies with name in edit mode; "Open Templates Folder" item (M3).
+31. **Item check boxes** — View ▸ Item Check Boxes (off by default): checkbox column toggles membership without ⌘; header checkbox = select all/none (M4).
+32. **Invert Selection** — Edit menu; bindable, default ⌃⌘I (M4).
+33. **Folder merge — Explorer style (user decision)**: copying/moving a folder onto a same-named folder merges contents automatically; only same-named *files* prompt (Replace / Skip / Keep Both, "Do this for all"). Plus **Merge Into…** command: with two folders selected (or one + folder picker) moves contents of source into target with the same per-file conflict handling, then removes the emptied source (to Trash); one undo reverts it (M3).
+34. **Permanent delete** — already goal 7; add Shift+Delete (⌫ with ⇧ / fn⇧⌫) as second default alongside ⌥⌘⌫; confirm sheet (M3).
+35. **Wildcard search** — `*` and `?` in the search box (glob, case-insensitive) search the current subtree; prefix `re:` = regular expression (M5).
+36. **Sessions** — File ▸ Save Session… stores windows/tabs (paths, sort, scroll) under a name; File ▸ Sessions ▸ restore (opens new window) / rename / delete (M5).
+37. **Frequent folders** — local visit counts with time decay; top 8 in a collapsible sidebar "Frequent" section and top of the Recent ⌄ menu; "Remove from Frequent" hides one (M5).
+38. **Split / Join** — Split File… (100 MB / 1 GB / 4 GB FAT32 / custom), parts `name.ext.001…` (7-Zip/Total Commander compatible) + sidecar SHA-256; Join Files… on `.001` rebuilds and verifies; background with progress/cancel (M6 or M7).
+39. **Processes using a file** — "Show Processes Using This…" on file/folder/volume (via `lsof`/libproc), listing name, PID, user with Quit / Force Quit; offered automatically when eject or trash fails with "in use"; other users'/root processes need admin auth (same mechanism as 25B) (M5 or M7).
+40. **Folder sizes** — View ▸ Calculate All Sizes (off by default): Size column fills folder sizes in background for the open folder, cancellable, cached; folders sortable by size (M4).
