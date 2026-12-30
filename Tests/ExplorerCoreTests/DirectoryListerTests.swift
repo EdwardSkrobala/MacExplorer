@@ -1,0 +1,167 @@
+import Foundation
+import Testing
+import ExplorerCore
+
+extension Tag {
+    @Tag static var slow: Self
+}
+
+private func items(in folder: URL, showHidden: Bool = false) throws -> [String: FileItem] {
+    let list = try DirectoryLister.list(folder, showHidden: showHidden)
+    return Dictionary(uniqueKeysWithValues: list.map { ($0.url.lastPathComponent, $0) })
+}
+
+@Suite struct DirectoryListerTests {
+    @Test func listsFilesAndFolders() throws {
+        let tmp = try TempDir()
+        try tmp.dir("A")
+        try tmp.file("b.txt", bytes: 10)
+
+        let found = try items(in: tmp.url)
+
+        #expect(found.count == 2)
+        let folder = try #require(found["A"])
+        let file = try #require(found["b.txt"])
+        #expect(folder.isDirectory)
+        #expect(folder.size == nil)
+        #expect(folder.kind == "Folder")
+        #expect(!file.isDirectory)
+        #expect(file.size == 10)
+        #expect(file.dateModified != nil)
+        #expect(file.dateCreated != nil)
+        #expect(!file.kind.isEmpty)
+    }
+
+    @Test func hidesDotFilesUnlessShowHidden() throws {
+        let tmp = try TempDir()
+        try tmp.file(".secret")
+
+        #expect(try items(in: tmp.url, showHidden: false).isEmpty)
+        let secret = try #require(try items(in: tmp.url, showHidden: true)[".secret"])
+        #expect(secret.isHidden)
+    }
+
+    @Test func packageIsNotDirectory() throws {
+        let tmp = try TempDir()
+        try tmp.dir("Foo.app")
+
+        let app = try #require(try items(in: tmp.url)["Foo.app"])
+
+        #expect(app.isPackage)
+        #expect(!app.isDirectory)
+    }
+
+    @Test func symlinkToFolderIsDirectory() throws {
+        let tmp = try TempDir()
+        try tmp.dir("target")
+        try tmp.symlink("link", to: "target")
+
+        let link = try #require(try items(in: tmp.url)["link"])
+
+        #expect(link.isSymlink)
+        #expect(link.isDirectory)
+        #expect(!link.isBrokenSymlink)
+        #expect(link.size == nil)
+        #expect(link.kind == "Folder")
+    }
+
+    @Test func listingThroughSymlinkKeepsLinkPath() throws {
+        let tmp = try TempDir()
+        let target = try tmp.dir("target")
+        try Data().write(to: target.appending(path: "inside.txt"))
+        let link = try tmp.symlink("link", to: "target")
+
+        let inside = try #require(try items(in: link)["inside.txt"])
+
+        #expect(inside.url.deletingLastPathComponent().lastPathComponent == "link")
+    }
+
+    @Test func brokenSymlinkListed() throws {
+        let tmp = try TempDir()
+        try tmp.symlink("dangling", to: "nowhere")
+
+        let link = try #require(try items(in: tmp.url)["dangling"])
+
+        #expect(link.isSymlink)
+        #expect(link.isBrokenSymlink)
+        #expect(!link.isDirectory)
+    }
+
+    @Test func missingFolderThrowsNotFound() throws {
+        let tmp = try TempDir()
+        let missing = tmp.url.appending(path: "missing", directoryHint: .isDirectory)
+
+        #expect(throws: ListingError.notFound(missing)) {
+            try DirectoryLister.list(missing, showHidden: false)
+        }
+    }
+
+    @Test func fileThrowsNotADirectory() throws {
+        let tmp = try TempDir()
+        let file = try tmp.file("plain.txt")
+
+        #expect(throws: ListingError.notADirectory(file)) {
+            try DirectoryLister.list(file, showHidden: false)
+        }
+    }
+
+    @Test func unreadableFolderThrowsAccessDenied() throws {
+        let tmp = try TempDir()
+        let locked = try tmp.dir("Locked")
+        let path = locked.path(percentEncoded: false)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: path) }
+
+        #expect(throws: ListingError.accessDenied(locked)) {
+            try DirectoryLister.list(locked, showHidden: false)
+        }
+    }
+
+    @Test func oddNamesRoundTrip() throws {
+        let tmp = try TempDir()
+        let names = ["e\u{301}cole", "🙂.txt", ".x", String(repeating: "a", count: 255)]
+        for name in names { try tmp.file(name) }
+
+        let listed = try DirectoryLister.list(tmp.url, showHidden: true).map(\.name)
+
+        #expect(listed.count == names.count)
+        for name in names { #expect(listed.contains(name)) }
+    }
+
+    @Test func colonOnDiskIsDisplayedAsSlash() throws {
+        let tmp = try TempDir()
+        try tmp.file("a:b")
+
+        #expect(try DirectoryLister.list(tmp.url, showHidden: false).map(\.name) == ["a/b"])
+    }
+
+    @Test func namesMatchFinderDisplayNames() throws {
+        let tmp = try TempDir()
+        var hidden = try tmp.file("hidden.txt")
+        var values = URLResourceValues()
+        values.hasHiddenExtension = true
+        try hidden.setResourceValues(values)
+        try tmp.file("shown.txt")
+        try tmp.dir("Foo.app")
+        try tmp.symlink("link.txt", to: "shown.txt")
+
+        for item in try DirectoryLister.list(tmp.url, showHidden: false) {
+            let expected = FileManager.default.displayName(atPath: item.url.path(percentEncoded: false))
+            #expect(item.name == expected)
+        }
+        #expect(try items(in: tmp.url)["hidden.txt"]?.name == "hidden")
+    }
+
+    @Test(.tags(.slow)) func tenThousandEntriesUnder500ms() throws {
+        let tmp = try TempDir()
+        for i in 0..<10_000 { try tmp.file("file\(i)") }
+
+        var count = 0
+        let elapsed = try ContinuousClock().measure {
+            count = try DirectoryLister.list(tmp.url, showHidden: false).count
+        }
+
+        #expect(count == 10_000)
+        #expect(elapsed < .milliseconds(500), "listing took \(elapsed)")
+    }
+}
