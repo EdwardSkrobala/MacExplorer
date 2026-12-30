@@ -1306,7 +1306,8 @@ final class FileOperationEngine {
                     for path in paths {
                         let name = FS.name(path)
                         // bsdtar reads "@name" as an archive to include, and "-name" as an option.
-                        let safe = name.hasPrefix("@") || name.hasPrefix("-") ? "./" + name : name
+                        let special = name.utf8.first == UInt8(ascii: "@") || name.utf8.first == UInt8(ascii: "-")
+                        let safe = special ? "./" + name : name
                         arguments += ["-C", FS.parent(path), safe]
                     }
                     try runTool(ArchiveService.bsdtar, arguments, staging: staging)
@@ -1328,16 +1329,22 @@ final class FileOperationEngine {
         do {
             try runTool(ArchiveService.bsdtar, ["-x", "-f", source, "-C", contents], staging: staging)
         } catch let error as FS.Failure {
-            // Zips from older Windows tools name files in a code page, which bsdtar cannot write.
-            // ditto can; like bsdtar it drops ".." and does not write through the archive's links.
-            guard format == .zip, try text(of: "errors", in: staging).contains("Illegal byte sequence") else {
+            // Zips from older Windows tools name files in a code page, which bsdtar has to be
+            // told. CP437 is the one the zip format stands for.
+            guard format == .zip, ArchiveService.isOnlyNameEncodingTrouble(try text(of: "errors", in: staging)) else {
                 throw error
             }
             FS.discard(contents)
             try FS.makeDirectory(contents)
             do {
-                try runTool(ArchiveService.ditto, ["-x", "-k", source, contents], staging: staging)
-            } catch is FS.Failure {
+                try runTool(
+                    ArchiveService.bsdtar, ["-x", "--options", "hdrcharset=CP437", "-f", source, "-C", contents],
+                    staging: staging
+                )
+            } catch let error as FS.Failure {
+                guard ArchiveService.isOnlyNameEncodingTrouble(try text(of: "errors", in: staging)) else {
+                    throw error
+                }
                 throw FS.Failure("The archive\u{2019}s file names use an unsupported encoding.")
             }
         }

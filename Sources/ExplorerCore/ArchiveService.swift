@@ -113,29 +113,48 @@ public enum ArchiveService {
 
     /// Whether the symlink at `link`, somewhere below `root`, leads to a place below `root`.
     /// Links on the way are followed; what does not exist is taken as named.
+    ///
+    /// Paths are split by bytes, as the kernel does: a combining mark after a "/" makes one
+    /// Swift character of the two.
     static func staysInside(_ link: String, root: String) -> Bool {
+        let slash = UInt8(ascii: "/")
+        func components(_ bytes: some Collection<UInt8>) -> [String] {
+            bytes.split(separator: slash).map { String(decoding: $0, as: UTF8.self) }
+        }
         var depth = 0
-        var stack = link.dropFirst(root.count + 1).split(separator: "/").map(String.init)
-        let name = stack.popLast() ?? ""
+        var stack = components(link.utf8.dropFirst(root.utf8.count + 1))
+        guard let name = stack.popLast() else { return false }
 
         func follow(_ name: String) -> Bool {
+            var buffer = [UInt8](repeating: 0, count: Int(PATH_MAX))
             let path = stack.reduce(root, FS.join) + "/" + name
-            guard let target = try? FileManager.default.destinationOfSymbolicLink(atPath: path) else {
+            let length = readlink(path, &buffer, buffer.count)
+            // Not a link, or not there at all.
+            guard length >= 0 else {
                 stack.append(name)
                 return true
             }
+            let target = buffer.prefix(length)
             depth += 1
-            guard depth <= 32, !target.hasPrefix("/") else { return false }
-            for part in target.split(separator: "/") where part != "." {
-                if part == ".." {
+            guard depth <= 32, length < buffer.count, target.first != slash else { return false }
+            for part in components(target) where part.utf8.elementsEqual(".".utf8) == false {
+                if part.utf8.elementsEqual("..".utf8) {
                     if stack.popLast() == nil { return false }
-                } else if !follow(String(part)) {
+                } else if !follow(part) {
                     return false
                 }
             }
             return true
         }
         return follow(name) && !stack.isEmpty
+    }
+
+    /// Whether everything `bsdtar -x` complained about is a name it could not write for want of
+    /// knowing its code page. A bad checksum or a cut-off archive must not pass for that.
+    static func isOnlyNameEncodingTrouble(_ complaints: String) -> Bool {
+        let lines = complaints.split(separator: "\n")
+            .filter { $0 != "bsdtar: Error exit delayed from previous errors." }
+        return !lines.isEmpty && lines.allSatisfy { $0.hasSuffix(": Illegal byte sequence") }
     }
 
     /// Every symlink at or below `path`.

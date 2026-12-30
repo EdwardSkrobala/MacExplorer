@@ -188,6 +188,7 @@ struct ArchiveServiceTests {
         var name: [UInt8]
         var data: String
         var isLink = false
+        var badChecksum = false
     }
 
     /// An uncompressed zip with names stored byte for byte, without the UTF-8 flag.
@@ -207,7 +208,7 @@ struct ArchiveServiceTests {
             let data = [UInt8](entry.data.utf8)
             let offset = files.count
             // Version, flags, method, time, date, checksum, both sizes, name and extra lengths.
-            let common = le(20, 2) + le(0, 2) + le(0, 2) + le(0, 2) + le(33, 2) + le(crc(data), 4)
+            let common = le(20, 2) + le(0, 2) + le(0, 2) + le(0, 2) + le(33, 2) + le(crc(data) ^ (entry.badChecksum ? 1 : 0), 4)
                 + le(data.count, 4) + le(data.count, 4) + le(entry.name.count, 2) + le(0, 2)
             files += le(0x0403_4B50, 4) + common + entry.name + data
             let mode = entry.isLink ? 0o120755 : 0o100644
@@ -236,50 +237,136 @@ struct ArchiveServiceTests {
         #expect(result.created.map(\.plainPath) == [at("out/old").plainPath])
         let names = try FileManager.default.contentsOfDirectory(atPath: at("out/old").plainPath)
         #expect(names.count == 2)
+        // Read as CP437, the code page the zip format stands for.
+        #expect(Set(names) == ["ok.txt", "\u{BB}\u{3B1}\u{BF}\u{F3}\u{D1}\u{393}.txt"])
         #expect(Set(names.compactMap { at("out/old/\($0)").text }) == ["ok", "hi"])
         #expect(leftovers(out).isEmpty)
     }
 
-    /// A link out of the archive and then a file through it, with and without a name that sends
-    /// the extraction on to ditto.
     @Test(arguments: [false, true])
-    func aZipCannotWriteThroughItsOwnLink(codePageName: Bool) async throws {
+    func aCodePageZipWithABadChecksumDeliversNothing(onTheCodePageMember: Bool) async throws {
         defer { tmp.remove() }
-        try dir("victim")
         let out = try dir("out")
-        var entries = [
-            Entry(name: Array("x".utf8), data: "../../../victim", isLink: true),
-            Entry(name: Array("x/evil.txt".utf8), data: "evil"),
-        ]
-        if codePageName { entries.insert(Entry(name: cp866, data: "hi"), at: 0) }
-        try rawZip(entries, to: at("out/bad.zip"))
+        try rawZip(
+            [
+                Entry(name: Array("ok.txt".utf8), data: "ok", badChecksum: !onTheCodePageMember),
+                Entry(name: cp866, data: "hi", badChecksum: onTheCodePageMember),
+            ],
+            to: at("out/bad.zip")
+        )
 
         let result = await Answers().run(.extract(at("out/bad.zip")))
 
         #expect(result.errors.count == 1)
         #expect(result.created.isEmpty)
-        #expect(tree(at("victim")).isEmpty)
         #expect(tree(out) == ["bad.zip"])
     }
 
-    @Test(arguments: ["../victim", "../../../victim"])
-    func aSevenZipCannotWriteThroughItsOwnLink(target: String) async throws {
+    @Test func onlyEncodingComplaintsAllowTheRetry() {
         defer { tmp.remove() }
-        try dir("victim")
+        let encoding = "a: Can't create 'a': Illegal byte sequence\n"
+        let delayed = "bsdtar: Error exit delayed from previous errors.\n"
+        #expect(ArchiveService.isOnlyNameEncodingTrouble(encoding + delayed))
+        #expect(!ArchiveService.isOnlyNameEncodingTrouble(encoding + "b: ZIP bad CRC: 0x1 should be 0x2\n" + delayed))
+        #expect(!ArchiveService.isOnlyNameEncodingTrouble("Illegal byte sequence: Truncated input\n" + delayed))
+        #expect(!ArchiveService.isOnlyNameEncodingTrouble(delayed))
+    }
+
+    /// A folder the archive has no business in: beside the destination, with a file in it that
+    /// the archive's link would have overwritten.
+    private func victim() throws -> (state: () -> [String], path: String) {
+        let folder = try dir("victim")
+        let kept = try file("victim/evil.txt", "keep")
+        try FileManager.default.setAttributes(
+            [.modificationDate: Date(timeIntervalSince1970: 1_000_000)], ofItemAtPath: kept.plainPath
+        )
+        let root = tmp.url
+        let state = {
+            let modified = try? FileManager.default.attributesOfItem(atPath: kept.plainPath)[.modificationDate]
+            return tree(root) + [kept.text ?? "", "\(modified as? Date ?? .distantPast)"]
+        }
+        return (state, folder.plainPath)
+    }
+
+    /// A link out of the archive and then a file through it. The relative target leads from the
+    /// staging folder to the victim.
+    @Test(arguments: [false, true], [false, true])
+    func aZipCannotWriteThroughItsOwnLink(codePageName: Bool, absolute: Bool) async throws {
+        defer { tmp.remove() }
         let out = try dir("out")
-        try tmp.symlink("link", to: target)
+        let victim = try victim()
+        var entries = [
+            Entry(name: Array("x".utf8), data: absolute ? victim.path : "../../../victim", isLink: true),
+            Entry(name: Array("x/evil.txt".utf8), data: "evil"),
+        ]
+        if codePageName { entries.insert(Entry(name: cp866, data: "hi"), at: 0) }
+        try rawZip(entries, to: at("out/bad.zip"))
+        let before = victim.state()
+
+        let result = await Answers().run(.extract(at("out/bad.zip")))
+
+        #expect(result.errors.count == 1)
+        #expect(result.created.isEmpty)
+        #expect(tree(out) == ["bad.zip"])
+        #expect(victim.state() == before)
+    }
+
+    @Test(arguments: [false, true])
+    func aSevenZipCannotWriteThroughItsOwnLink(absolute: Bool) async throws {
+        defer { tmp.remove() }
+        let out = try dir("out")
+        let victim = try victim()
+        try tmp.symlink("link", to: absolute ? victim.path : "../../../victim")
         try file("payload", "evil")
         try tool(ArchiveService.bsdtar, [
             "-c", "--format", "7zip", "-s", ",^link$,x,", "-s", ",^payload$,x/evil.txt,",
             "-f", at("out/bad.7z").plainPath, "-C", tmp.url.plainPath, "link", "payload",
         ])
+        let before = victim.state()
 
         let result = await Answers().run(.extract(at("out/bad.7z")))
 
         #expect(result.errors.count == 1)
         #expect(result.created.isEmpty)
-        #expect(tree(at("victim")).isEmpty)
         #expect(tree(out) == ["bad.7z"])
+        #expect(victim.state() == before)
+    }
+
+    /// Targets of the link "d/l", beside the folder U+0301, the folder "é" and, in it, "up" -> "..".
+    @Test(arguments: [
+        ("../\u{301}/../../secret", false),
+        ("../\u{301}/../d", true),
+        ("..\u{301}/x", true),
+        ("/\u{301}etc", false),
+        ("../\u{E9}/up/../secret", false),
+        ("../e\u{301}/up/../secret", false),
+        ("../\u{E9}/up/d", true),
+        ("../e\u{301}/up/d", true),
+    ])
+    func containmentFollowsTheBytes(target: String, inside: Bool) throws {
+        defer { tmp.remove() }
+        let root = try dir("root")
+        try dir("root/d")
+        try dir("root/\u{301}")
+        try dir("root/\u{E9}")
+        try tmp.symlink("root/\u{E9}/up", to: "..")
+        try tmp.symlink("root/d/l", to: target)
+
+        #expect(ArchiveService.staysInside(root.plainPath + "/d/l", root: root.plainPath) == inside)
+    }
+
+    @Test func aLinkHidingItsWayOutBehindACombiningMarkIsRejected() async throws {
+        defer { tmp.remove() }
+        let folders = [try dir("in/d"), try dir("in/\u{301}")]
+        try tmp.symlink("in/d/l", to: "../\u{301}/../../secret")
+        _ = await Answers().run(.compress(folders, format: .zip))
+        let out = try dir("out")
+        try FileManager.default.moveItem(at: at("in/Archive.zip"), to: at("out/a.zip"))
+
+        let result = await Answers().run(.extract(at("out/a.zip")))
+
+        #expect(result.errors.first?.message.contains("points outside") == true)
+        #expect(tree(out) == ["a.zip"])
     }
 
     @Test func aTarDisguisedByItsFirstNameIsRefused() async throws {
