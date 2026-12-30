@@ -124,6 +124,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             .openSelection: { [weak self] in self?.fileTable.openSelection() },
             .editAddress: { [weak self] in self?.addressBar.beginEditing() },
             .refresh: { [weak self] in
+                // What is deep inside a selected folder may have changed, so add it up again.
+                self?.sizer.forget()
+                self?.fileTable.willRefresh()
                 self?.state.reload()
                 self?.statusBar.refreshFreeSpace()
             },

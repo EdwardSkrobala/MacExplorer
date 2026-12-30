@@ -4,6 +4,10 @@
   "steps": [
     {"assertValue": {"id": "statusItems", "equals": "9 items"}},
     {"assertValue": {"id": "statusSelection", "equals": "1 item selected"}},
+    {"key": "up"},
+    {"assertValue": {"id": "statusSelection", "equals": "1 item selected  5 bytes"}},
+    {"key": "f5"},
+    {"assertValue": {"id": "statusSelection", "equals": "1 item selected  5 bytes"}},
     {"key": "down"},
     {"assertValue": {"id": "statusSelection", "equals": "1 item selected  Zero bytes"}},
     {"key": "up"},
@@ -11,6 +15,8 @@
     {"key": "return"},
     {"assertValue": {"id": "statusItems", "equals": "1 item"}},
     {"assertValue": {"id": "statusSelection", "equals": "1 item selected"}},
+    {"key": "a", "mods": ["command"]},
+    {"assertValue": {"id": "statusSelection", "equals": "1 item selected  5 bytes"}},
     {"key": "up", "mods": ["command"]},
     {"assertValue": {"id": "statusItems", "equals": "9 items"}},
     {"assertValue": {"id": "statusSelection", "equals": "1 item selected"}}

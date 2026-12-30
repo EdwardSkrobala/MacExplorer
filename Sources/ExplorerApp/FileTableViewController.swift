@@ -1,10 +1,41 @@
 import AppKit
 import ExplorerCore
 
+/// Says when the user has made a selection gesture, even one that leaves the selection as it
+/// was, for which there is no selection-changed notification.
+private final class GestureTableView: NSTableView {
+    var onSelectionGesture: (() -> Void)?
+
+    override func mouseDown(with event: NSEvent) {
+        let pressed = row(at: convert(event.locationInWindow, from: nil))
+        super.mouseDown(with: event)
+        // The second click of a double-click opens; the first has been reported.
+        if pressed >= 0, event.clickCount == 1 { onSelectionGesture?() }
+    }
+
+    override func keyDown(with event: NSEvent) {
+        super.keyDown(with: event)
+        if Self.selects(event) { onSelectionGesture?() }
+    }
+
+    override func selectAll(_ sender: Any?) {
+        super.selectAll(sender)
+        onSelectionGesture?()
+    }
+
+    /// The up and down arrows, and typing, which selects by name.
+    private static func selects(_ event: NSEvent) -> Bool {
+        guard event.modifierFlags.isDisjoint(with: [.command, .control]) else { return false }
+        if let key = event.specialKey { return key == .upArrow || key == .downArrow }
+        guard let first = event.characters?.unicodeScalars.first else { return false }
+        return !CharacterSet.controlCharacters.contains(first)
+    }
+}
+
 /// The current folder as a sortable list, or the reason it cannot be listed.
 final class FileTableViewController: NSViewController, NSTableViewDataSource, NSTableViewDelegate {
     private let state: BrowserState
-    private let table = NSTableView()
+    private let table = GestureTableView()
     private let scroll = NSScrollView()
     private let message = NSTextField(labelWithString: "")
     private let icons = IconCache()
@@ -16,6 +47,8 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
     var onSelectionChange: (([FileItem]) -> Void)?
     /// True if the user made the selection, rather than a navigation or a reload.
     private(set) var isSelectionUsers = false
+    /// True from a refresh until its listing is shown, which keeps a user's selection theirs.
+    private var isRefreshing = false
     /// True while `update` is changing the rows, during which the selection is in between.
     private var isUpdating = false
     /// More than this at once is confirmed first.
@@ -96,6 +129,10 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
         table.setDraggingSourceOperationMask([], forLocal: false)
         table.dataSource = self
         table.delegate = self
+        table.onSelectionGesture = { [weak self] in
+            self?.isSelectionUsers = true
+            self?.reportSelection()
+        }
         table.target = self
         table.doubleAction = #selector(openClickedRow)
     }
@@ -108,6 +145,7 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
         revision = state.revision
         isUpdating = true
         defer {
+            isRefreshing = false
             isUpdating = false
             reportSelection()
         }
@@ -128,7 +166,8 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
             table.reloadData()
             selectDefaultRow()
         } else {
-            isSelectionUsers = false
+            // The user asked for a refresh, not for another selection.
+            if !isRefreshing { isSelectionUsers = false }
             let origin = scroll.contentView.bounds.origin
             table.reloadData()
             let rows = items.indices.filter { selected.contains(items[$0].url) }
@@ -169,6 +208,11 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
     private func selectDefaultRow() {
         guard !items.isEmpty else { return }
         select(row: state.selectionHint.flatMap(row(of:)) ?? 0)
+    }
+
+    /// The user has asked for the folder to be read again.
+    func willRefresh() {
+        isRefreshing = true
     }
 
     /// Selects the file at `url`, if it is listed.

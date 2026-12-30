@@ -4,7 +4,8 @@ import Foundation
 /// Words the selection and its size, adding up folders in the background.
 @MainActor final class SelectionSizer {
     var onChange: ((String) -> Void)?
-    private var selected: Set<FileItem> = []
+    /// Nil if the next selection is to be worded afresh, whatever it is.
+    private var selected: Set<FileItem>? = []
     /// False if the shown text leaves out the size of a folder.
     private var isComplete = true
     /// The one running sum; a new selection cancels it.
@@ -50,6 +51,12 @@ import Foundation
             guard let total = try? await SizeCalculator.totalSize(of: urls), !Task.isCancelled else { return }
             publish(Formatters.size(bytes: total))
         }
+    }
+
+    /// Makes the next `show` add up again, even for the same items.
+    func forget() {
+        cancel()
+        selected = nil
     }
 
     func cancel() {
