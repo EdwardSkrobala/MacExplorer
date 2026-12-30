@@ -83,6 +83,10 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
         scroll.hasVerticalScroller = true
         scroll.hasHorizontalScroller = true
         scroll.autohidesScrollers = true
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(tableSpaceChanged),
+            name: NSView.frameDidChangeNotification, object: scroll.contentView
+        )
 
         message.textColor = .secondaryLabelColor
         message.alignment = .center
@@ -123,6 +127,8 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
             // The name takes up what the others leave, which must not squeeze it out of sight.
             column.minWidth = key == .name ? 200 : ColumnLayout.minimumWidth
             column.width = layout.widths[id] ?? ColumnLayout.minimumWidth
+            // Only the name stretches and shrinks with the window, wherever it has been moved.
+            column.resizingMask = key == .name ? [.autoresizingMask, .userResizingMask] : .userResizingMask
             column.isHidden = layout.hidden.contains(id)
             column.headerCell.alignment = key == .size ? .right : .left
             column.sortDescriptorPrototype = NSSortDescriptor(key: id, ascending: true)
@@ -146,7 +152,7 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
         table.usesAlternatingRowBackgroundColors = true
         table.allowsMultipleSelection = true
         table.allowsTypeSelect = true
-        table.columnAutoresizingStyle = .firstColumnOnlyAutoresizingStyle
+        table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
         table.sortDescriptors = [NSSortDescriptor(key: state.sort.key.rawValue, ascending: state.sort.ascending)]
         table.setAccessibilityIdentifier("fileTable")
         // Folders can be dragged to the sidebar, not yet out of the app.
@@ -163,6 +169,12 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
     }
 
     // MARK: - Columns
+
+    /// The table is left as wide as the space for it, cutting off columns that do not fit with
+    /// nothing to scroll; tiling makes it as wide as its columns.
+    @objc private func tableSpaceChanged() {
+        table.tile()
+    }
 
     private var columnLayout: ColumnLayout {
         let columns = table.tableColumns
