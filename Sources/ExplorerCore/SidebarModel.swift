@@ -54,12 +54,14 @@ public struct SidebarModel: Sendable, Equatable {
         pinned.removeAll { $0.lexicalPath == path }
     }
 
-    /// Moves the folder at index `from` of `pinned` so that it ends up at index `to`, or at the
-    /// end if `to` is past it.
-    public mutating func movePinned(from: Int, to: Int) {
-        guard pinned.indices.contains(from) else { return }
-        let url = pinned.remove(at: from)
-        pinned.insert(url, at: min(max(to, 0), pinned.count))
+    /// Moves a pinned folder in front of `before`, or to the end if that is nil or not pinned.
+    public mutating func movePinned(_ url: URL, before: URL?) {
+        let path = url.lexicalPath
+        let target = before?.lexicalPath
+        guard target != path, let from = pinned.firstIndex(where: { $0.lexicalPath == path }) else { return }
+        let moved = pinned.remove(at: from)
+        let to = target.flatMap { target in pinned.firstIndex { $0.lexicalPath == target } }
+        pinned.insert(moved, at: to ?? pinned.count)
     }
 
     /// Favorites (the default ones and the pinned, those that exist), "iCloud" if iCloud Drive is
@@ -92,25 +94,46 @@ public struct SidebarModel: Sendable, Equatable {
         return sections
     }
 
-    /// Bookmarks, which follow a folder that is renamed or moved. A folder that is missing has
-    /// none and is left out. Touches the filesystem: never call on the main thread.
-    public static func encodePinned(_ urls: [URL]) -> Data {
-        let bookmarks = urls.compactMap { try? $0.bookmarkData() }
-        // An array of data always encodes.
-        return (try? PropertyListEncoder().encode(bookmarks)) ?? Data()
+    /// What is saved of a pinned folder: the bookmark follows it when it is renamed or moved, and
+    /// the path is what remains while the bookmark cannot be made or resolved.
+    private struct PinnedEntry: Codable {
+        var bookmark: Data?
+        var path: String
     }
 
-    /// Bookmarks that no longer resolve are dropped. Nothing is mounted to resolve one.
+    /// Every folder is kept, missing ones by path alone.
     /// Touches the filesystem: never call on the main thread.
-    public static func decodePinned(_ data: Data) -> [URL] {
-        let bookmarks = (try? PropertyListDecoder().decode([Data].self, from: data)) ?? []
-        return bookmarks.compactMap { bookmark in
+    public static func encodePinned(_ urls: [URL]) -> Data {
+        let entries = urls.map { PinnedEntry(bookmark: try? $0.bookmarkData(), path: $0.lexicalPath) }
+        // An array of strings and data always encodes.
+        return (try? PropertyListEncoder().encode(entries)) ?? Data()
+    }
+
+    /// A folder whose bookmark does not resolve, or leads into a Trash, keeps its saved path, so
+    /// that it can come back. `needsResave` if a bookmark is stale or its folder has moved.
+    /// Nothing is mounted to resolve one. Touches the filesystem: never call on the main thread.
+    public static func decodePinned(_ data: Data) -> (urls: [URL], needsResave: Bool) {
+        let entries = (try? PropertyListDecoder().decode([PinnedEntry].self, from: data)) ?? []
+        var needsResave = false
+        let urls = entries.map { entry in
+            let saved = URL(filePath: entry.path, directoryHint: .isDirectory)
             var isStale = false
-            return try? URL(
-                resolvingBookmarkData: bookmark, options: [.withoutUI, .withoutMounting],
-                relativeTo: nil, bookmarkDataIsStale: &isStale
-            )
+            guard let bookmark = entry.bookmark,
+                  let resolved = try? URL(
+                      resolvingBookmarkData: bookmark, options: [.withoutUI, .withoutMounting],
+                      relativeTo: nil, bookmarkDataIsStale: &isStale
+                  ),
+                  !isInTrash(resolved)
+            else { return saved }
+            if isStale || resolved.lexicalPath != saved.lexicalPath { needsResave = true }
+            return resolved
         }
+        return (urls, needsResave)
+    }
+
+    private static func isInTrash(_ url: URL) -> Bool {
+        let path = url.lexicalPath
+        return path.contains("/.Trash/") || path.contains("/.Trashes/")
     }
 
     /// Whether or not they exist.
@@ -136,23 +159,38 @@ public struct SidebarModel: Sendable, Equatable {
 
     private static func volumes() -> [SidebarItem] {
         let keys: Set<URLResourceKey> = [
-            .volumeLocalizedNameKey, .volumeIsEjectableKey, .volumeIsRemovableKey, .volumeIsLocalKey,
+            .volumeLocalizedNameKey, .volumeIsEjectableKey, .volumeIsRemovableKey,
+            .volumeIsInternalKey, .volumeIsLocalKey,
         ]
         let mounted = FileManager.default.mountedVolumeURLs(
             includingResourceValuesForKeys: Array(keys), options: .skipHiddenVolumes
         ) ?? []
         let startup = URL(filePath: "/", directoryHint: .isDirectory)
         let others = mounted.filter { $0.lexicalPath != "/" }
-        return ([startup] + others).map { url in
+        return ([startup] + others).compactMap { url in
             let values = try? url.resourceValues(forKeys: keys)
             let isStartup = url.lexicalPath == "/"
-            let symbol = isStartup ? "internaldrive" : values?.volumeIsLocal == false ? "network" : "externaldrive"
-            let ejectable = !isStartup
-                && (values?.volumeIsEjectable == true || values?.volumeIsRemovable == true)
+            // A volume that cannot be read cannot be shown; the startup volume always is.
+            guard values != nil || isStartup else { return nil }
+            let kind = classify(
+                isStartup: isStartup, isEjectable: values?.volumeIsEjectable,
+                isRemovable: values?.volumeIsRemovable, isInternal: values?.volumeIsInternal,
+                isLocal: values?.volumeIsLocal
+            )
             return SidebarItem(
                 url: url, title: values?.volumeLocalizedName ?? url.lastPathComponent,
-                symbol: symbol, kind: .volume(ejectable: ejectable)
+                symbol: kind.symbol, kind: .volume(ejectable: kind.ejectable)
             )
         }
+    }
+
+    /// The symbol and ejectability of a volume; nil stands for a value that is not known.
+    static func classify(
+        isStartup: Bool, isEjectable: Bool?, isRemovable: Bool?, isInternal: Bool?, isLocal: Bool?
+    ) -> (symbol: String, ejectable: Bool) {
+        if isStartup { return ("internaldrive", false) }
+        let symbol = isLocal == false ? "network" : isInternal == true ? "internaldrive" : "externaldrive"
+        let ejectable = isEjectable == true || isRemovable == true || isInternal == false || isLocal == false
+        return (symbol, ejectable)
     }
 }

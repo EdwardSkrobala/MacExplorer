@@ -24,8 +24,8 @@ public struct FileItem: Hashable, Sendable, Identifiable {
     /// A Finder alias file, or a file with a custom icon: its icon is not its type's.
     public let hasOwnIcon: Bool
 
-    /// Of the display name, so empty if the name hides it.
-    public var fileExtension: String { (name as NSString).pathExtension }
+    /// Of the display name, so empty if the name hides it. Stored: sorting compares it often.
+    public let fileExtension: String
 
     /// The extension whose icon this item shares with every such file; nil if it needs its own.
     public var sharedIconExtension: String? {
@@ -40,6 +40,7 @@ public struct FileItem: Hashable, Sendable, Identifiable {
     ) {
         self.url = url
         self.name = name
+        fileExtension = (name as NSString).pathExtension
         self.isDirectory = isDirectory
         self.isPackage = isPackage
         self.isHidden = isHidden

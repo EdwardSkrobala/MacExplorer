@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-import ExplorerCore
+@testable import ExplorerCore
 
 private func paths(_ urls: [URL]) -> [String] {
     urls.map { $0.resolvingSymlinksInPath().lexicalPath }
@@ -93,17 +93,24 @@ private func folder(_ path: String) -> URL {
     }
 
     @Test func movePinned() {
-        var model = SidebarModel(pinned: [folder("/x/a"), folder("/x/b"), folder("/x/c")])
+        let a = folder("/x/a"), b = folder("/x/b"), c = folder("/x/c")
+        var model = SidebarModel(pinned: [a, b, c])
 
-        model.movePinned(from: 0, to: 2)
+        model.movePinned(a, before: nil)
         #expect(model.pinned.map(\.lastPathComponent) == ["b", "c", "a"])
 
-        model.movePinned(from: 2, to: 0)
+        model.movePinned(a, before: b)
         #expect(model.pinned.map(\.lastPathComponent) == ["a", "b", "c"])
 
-        model.movePinned(from: 5, to: 0)
-        model.movePinned(from: 0, to: 9)
-        #expect(model.pinned.map(\.lastPathComponent) == ["b", "c", "a"])
+        model.movePinned(c, before: URL(filePath: "/x/b"))
+        #expect(model.pinned.map(\.lastPathComponent) == ["a", "c", "b"])
+
+        // Not pinned, and onto itself: nothing happens. An unknown target means the end.
+        model.movePinned(folder("/x/z"), before: a)
+        model.movePinned(c, before: c)
+        #expect(model.pinned.map(\.lastPathComponent) == ["a", "c", "b"])
+        model.movePinned(a, before: folder("/x/z"))
+        #expect(model.pinned.map(\.lastPathComponent) == ["c", "b", "a"])
     }
 
     @Test func missingPinnedOmitted() throws {
@@ -124,10 +131,10 @@ private func folder(_ path: String) -> URL {
 
         let decoded = SidebarModel.decodePinned(SidebarModel.encodePinned(urls))
 
-        #expect(paths(decoded) == paths(urls))
+        #expect(paths(decoded.urls) == paths(urls))
     }
 
-    @Test func unresolvableBookmarkDropped() throws {
+    @Test func unresolvableBookmarkKeepsPath() throws {
         let tmp = try TempDir()
         defer { tmp.remove() }
         let kept = try tmp.dir("kept")
@@ -135,8 +142,71 @@ private func folder(_ path: String) -> URL {
         let data = SidebarModel.encodePinned([gone, kept])
         try FileManager.default.removeItem(at: gone)
 
-        #expect(paths(SidebarModel.decodePinned(data)) == paths([kept]))
-        #expect(SidebarModel.decodePinned(Data("junk".utf8)) == [])
+        let decoded = SidebarModel.decodePinned(data)
+
+        #expect(decoded.urls.map(\.lastPathComponent) == ["gone", "kept"])
+        let model = SidebarModel(pinned: decoded.urls)
+        #expect(section("Favorites", model, home: tmp.url).filter { $0.kind == .pinned }.map(\.title) == ["kept"])
+        #expect(SidebarModel.decodePinned(Data("junk".utf8)).urls == [])
+    }
+
+    @Test func missingFolderSurvivesSaving() throws {
+        let tmp = try TempDir()
+        defer { tmp.remove() }
+        let later = tmp.url.appending(path: "later", directoryHint: .isDirectory)
+
+        let decoded = SidebarModel.decodePinned(SidebarModel.encodePinned([later]))
+
+        #expect(decoded.urls.map(\.lexicalPath) == [later.lexicalPath])
+        #expect(!decoded.needsResave)
+    }
+
+    @Test func movedFolderIsFollowedAndResaved() throws {
+        let tmp = try TempDir()
+        defer { tmp.remove() }
+        let old = try tmp.dir("old")
+        let data = SidebarModel.encodePinned([old])
+        let new = tmp.url.appending(path: "new", directoryHint: .isDirectory)
+        try FileManager.default.moveItem(at: old, to: new)
+
+        let decoded = SidebarModel.decodePinned(data)
+
+        #expect(paths(decoded.urls) == paths([new]))
+        #expect(decoded.needsResave)
+    }
+
+    @Test(arguments: [".Trash", ".Trashes"]) func trashedFolderIsMissing(trash: String) throws {
+        let tmp = try TempDir()
+        defer { tmp.remove() }
+        let pinned = try tmp.dir("pinned")
+        let data = SidebarModel.encodePinned([pinned])
+        try FileManager.default.moveItem(at: pinned, to: try tmp.dir(trash).appending(path: "pinned"))
+
+        let decoded = SidebarModel.decodePinned(data)
+
+        #expect(decoded.urls.map(\.lexicalPath) == [pinned.lexicalPath])
+        #expect(!decoded.needsResave)
+    }
+
+    @Test func volumeClassification() {
+        func classify(
+            startup: Bool = false, ejectable: Bool? = false, removable: Bool? = false,
+            isInternal: Bool? = true, isLocal: Bool? = true
+        ) -> (String, Bool) {
+            let result = SidebarModel.classify(
+                isStartup: startup, isEjectable: ejectable, isRemovable: removable,
+                isInternal: isInternal, isLocal: isLocal
+            )
+            return (result.symbol, result.ejectable)
+        }
+        // The startup volume is never ejectable.
+        #expect(classify(startup: true, ejectable: true, isInternal: false) == ("internaldrive", false))
+        #expect(classify() == ("internaldrive", false))
+        #expect(classify(isInternal: false) == ("externaldrive", true))
+        #expect(classify(ejectable: true, isInternal: nil) == ("externaldrive", true))
+        #expect(classify(removable: true) == ("internaldrive", true))
+        #expect(classify(isInternal: nil, isLocal: false) == ("network", true))
+        #expect(classify(isInternal: nil, isLocal: nil) == ("externaldrive", false))
     }
 
     @Test func locationsStartWithStartupVolume() throws {
