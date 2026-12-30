@@ -1,0 +1,13 @@
+{
+  "name": "live",
+  "open": "$FIXTURES/Beta",
+  "steps": [
+    {"assertValue": {"id": "statusItems", "equals": "0 items"}},
+    {"assertRowCount": {"id": "fileTable", "equals": 0}},
+    {"shell": "touch \"$FIXTURES/Beta/new.txt\""},
+    {"assertRowCount": {"id": "fileTable", "equals": 1}},
+    {"assertValue": {"id": "statusItems", "equals": "1 item"}},
+    {"shell": "rm \"$FIXTURES/Beta/new.txt\""},
+    {"assertRowCount": {"id": "fileTable", "equals": 0}}
+  ]
+}

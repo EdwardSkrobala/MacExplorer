@@ -48,7 +48,12 @@ public final class FolderWatcher: @unchecked Sendable {
         }
     }
 
-    /// Returns once the stream asked for by `start()` is running. For tests.
+    /// Returns once the stream asked for by `start()` is running, or has failed to.
+    public func started() async {
+        await withCheckedContinuation { continuation in queue.async { continuation.resume() } }
+    }
+
+    /// `started()`, blocking. For tests.
     func waitUntilStarted() {
         queue.sync {}
     }

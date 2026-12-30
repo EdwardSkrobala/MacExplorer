@@ -214,6 +214,12 @@ struct Runner {
             try screenshot(of: process.processIdentifier, to: screens.appending(path: "\(name).png"))
         case .sleep(let ms):
             usleep(useconds_t(ms) * 1000)
+        case .shell(let command):
+            let shell = try Process.run(URL(filePath: "/bin/sh"), arguments: ["-c", command])
+            shell.waitUntilExit()
+            guard shell.terminationStatus == 0 else {
+                throw ScenarioError("shell command failed with status \(shell.terminationStatus): \(command)")
+            }
         }
     }
 }

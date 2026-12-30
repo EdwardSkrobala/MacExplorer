@@ -48,6 +48,10 @@ private final class SidebarNode: NSObject {
 
     private let outline = NSOutlineView()
     private let volumes = VolumeMonitor()
+    /// Follows the folders that pins are in.
+    private let pinWatcher = FolderSetWatcher()
+    /// What `sections` was made from.
+    private var shown: [SidebarSection] = []
     /// False in UI tests, which neither read nor write the user's pins.
     private let persists: Bool
     private var model = SidebarModel()
@@ -124,6 +128,7 @@ private final class SidebarNode: NSObject {
     override func viewDidLoad() {
         super.viewDidLoad()
         volumes.onChange = { [weak self] in self?.volumesChanged(unmounted: $0) }
+        pinWatcher.onChange = { [weak self] in self?.reload() }
         loadPins()
     }
 
@@ -138,10 +143,17 @@ private final class SidebarNode: NSObject {
         let generation = generation
         let model = model
         Task {
-            let loaded = await Self.sections(of: model)
+            let (loaded, folders) = await Self.sections(of: model)
             guard generation == self.generation else { return }
             show(loaded)
+            // What changed before the watching began has to be read again.
+            if await pinWatcher.watch(folders), generation == self.generation { reload() }
         }
+    }
+
+    func stopWatching() {
+        generation += 1
+        pinWatcher.stop()
     }
 
     /// Selects the row for `folder`, if there is one.
@@ -182,8 +194,10 @@ private final class SidebarNode: NSObject {
         }
     }
 
-    @concurrent private static func sections(of model: SidebarModel) async -> [SidebarSection] {
-        model.sections()
+    @concurrent private static func sections(
+        of model: SidebarModel
+    ) async -> (sections: [SidebarSection], foldersToWatch: [URL]) {
+        (model.sections(), model.foldersToWatch())
     }
 
     @concurrent private static func decode(
@@ -199,6 +213,9 @@ private final class SidebarNode: NSObject {
     }
 
     private func show(_ loaded: [SidebarSection]) {
+        // Most changes near a pin leave the sidebar as it was.
+        guard loaded != shown else { return }
+        shown = loaded
         isUpdating = true
         sections = loaded.map(SidebarNode.init(section:))
         outline.reloadData()

@@ -42,6 +42,14 @@ import os
     /// The running load's two listing passes, cancelled when another load supersedes them.
     private var listings: [Task<Result<[FileItem], ListingError>, Never>] = []
 
+    /// Watches the folder at `watchedPath`, from before it is listed.
+    private var watcher: FolderWatcher?
+    private var watchedPath: String?
+    /// Bumped whenever the watcher is replaced or stopped, so that a late event is ignored.
+    private var watch = 0
+    /// True if the folder has changed since the running load started.
+    private var hasChanged = false
+
     /// False in UI tests, which must not depend on or change the user's settings.
     private let persists: Bool
     /// Bumped by every load, so a slow one cannot overwrite a newer one.
@@ -79,10 +87,45 @@ import os
         if listedFolder == history.current { onReveal?(file) }
     }
 
+    /// Lists the current folder, and from then on again whenever it changes.
+    func reload() {
+        // A listing that failed may have left nothing to watch, so try again.
+        if watchedPath != history.current.lexicalPath || listingError != nil { watchCurrentFolder() }
+        load()
+    }
+
+    func stopWatching() {
+        watch += 1
+        watcher?.stop()
+        watcher = nil
+        watchedPath = nil
+        hasChanged = false
+    }
+
+    private func watchCurrentFolder() {
+        stopWatching()
+        let watch = watch
+        let folder = history.current
+        // Whether it has changed or gone, the listing is what tells.
+        let watcher = FolderWatcher(folder: folder) { [weak self] _ in
+            Task { @MainActor in self?.folderChanged(watch: watch) }
+        }
+        watcher.start()
+        self.watcher = watcher
+        watchedPath = folder.lexicalPath
+    }
+
+    /// One load at a time for changes; those that arrive meanwhile are covered by one more.
+    private func folderChanged(watch: Int) {
+        guard watch == self.watch else { return }
+        if listings.isEmpty { load() } else { hasChanged = true }
+    }
+
     /// Lists the current folder off the main thread in two concurrent passes: names, so the folder
     /// paints quickly, and the same entries with their metadata. They are applied in that order.
-    func reload() {
+    private func load() {
         listings.forEach { $0.cancel() }
+        hasChanged = false
         generation += 1
         let generation = generation
         let folder = history.current
@@ -95,15 +138,23 @@ import os
         let names = namesFirst ? Task.detached(priority: .userInitiated) {
             await Self.list(folder, showHidden: showHidden, sort: sort, detailed: false)
         } : nil
-        let full = Task.detached(priority: .userInitiated) {
-            await Self.list(folder, showHidden: showHidden, sort: sort, detailed: true)
+        // What is shown in the end must be read with the watcher running, so that no change is
+        // missed. The names need not wait for it.
+        let full = Task.detached(priority: .userInitiated) { [watcher] in
+            await watcher?.started()
+            return await Self.list(folder, showHidden: showHidden, sort: sort, detailed: true)
         }
 
         listings = [names, full].compactMap { $0 }
 
         Task {
             // A finished task holds on to its result, so let go of the handles.
-            defer { if generation == self.generation { listings = [] } }
+            defer {
+                if generation == self.generation {
+                    listings = []
+                    if hasChanged { load() }
+                }
+            }
             if let names {
                 guard await apply(await names.value, of: folder, sortedBy: sort, generation: generation) else { return }
                 onListed?(false)

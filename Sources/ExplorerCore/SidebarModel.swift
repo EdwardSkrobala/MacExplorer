@@ -97,6 +97,18 @@ public struct SidebarModel: Sendable, Equatable {
         return sections
     }
 
+    /// For each pinned folder, the nearest folder above it that there is: a change in one of these
+    /// is what can make a pin come or go. Touches the filesystem: never call on the main thread.
+    public func foldersToWatch() -> [URL] {
+        var folders: [String: URL] = [:]
+        for url in pinned {
+            var above = NavigationHistory.parent(of: url)
+            while let folder = above, !Self.isFolder(folder) { above = NavigationHistory.parent(of: folder) }
+            if let above { folders[above.lexicalPath] = above }
+        }
+        return folders.sorted { $0.key < $1.key }.map(\.value)
+    }
+
     /// What is saved of a pinned folder: the bookmark follows it when it is renamed or moved, and
     /// the path is what remains while the bookmark cannot be made or resolved.
     private struct PinnedEntry: Codable {

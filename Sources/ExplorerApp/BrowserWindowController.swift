@@ -183,6 +183,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
     func windowWillClose(_ notification: Notification) {
         statusBar.setRefreshesPeriodically(false)
         sizer.cancel()
+        state.stopWatching()
+        sidebar.stopWatching()
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
         keyMonitor = nil
     }
