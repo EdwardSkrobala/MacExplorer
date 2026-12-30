@@ -1,0 +1,22 @@
+{
+  "name": "conflict-apply-to-all",
+  "setup": [
+    "cd build/opsfixtures && mkdir mxops-incoming mxops-target",
+    "cd build/opsfixtures && echo new-alpha > mxops-incoming/mxops-alpha.txt && echo new-beta > mxops-incoming/mxops-beta.txt && echo stays > mxops-incoming/mxops-new.txt",
+    "cd build/opsfixtures && echo old-alpha > mxops-target/mxops-alpha.txt && echo old-beta > mxops-target/mxops-beta.txt && echo old-new > mxops-target/mxops-new.txt"
+  ],
+  "env": {
+    "EXPLORER_UI_MERGE_SOURCE": "$BUILD/opsfixtures/mxops-incoming",
+    "EXPLORER_UI_MERGE_TARGET": "$BUILD/opsfixtures/mxops-target"
+  },
+  "open": "$BUILD/opsfixtures",
+  "steps": [
+    {"waitFor": "conflictApplyToAll"},
+    {"click": "conflictApplyToAll"},
+    {"click": "conflictSkip"},
+    {"assertHidden": "conflictSkip"},
+    {"sleepMs": 800},
+    {"assertHidden": "conflictSkip"},
+    {"shell": "cd \"$BUILD/opsfixtures\" && for n in alpha beta new; do test \"$(cat mxops-target/mxops-$n.txt)\" = old-$n && test -e mxops-incoming/mxops-$n.txt || exit 1; done"}
+  ]
+}

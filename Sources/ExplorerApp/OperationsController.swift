@@ -11,16 +11,20 @@ import ExplorerCore
 /// Runs the file commands: one per app, with the queue and the undo journal. Shows what needs
 /// asking, and selects what an operation made.
 @MainActor final class OperationsController {
-    private let queue = FileOperationQueue()
+    private let queue: FileOperationQueue
+    private let panel = ProgressPanelController()
     private let journal = UndoJournal()
     /// What the Edit menu names; nil while there is nothing to do or an operation is running.
     private(set) var undoTitle: String?
     private(set) var redoTitle: String?
     private var running = 0
     private let playsSounds: Bool
+    /// Told whether any operation is running.
+    var onBusyChange: ((Bool) -> Void)?
 
-    init(playsSounds: Bool) {
+    init(playsSounds: Bool, queue: FileOperationQueue = FileOperationQueue()) {
         self.playsSounds = playsSounds
+        self.queue = queue
     }
 
     // MARK: - Commands
@@ -107,6 +111,11 @@ import ExplorerCore
         }
     }
 
+    /// Moves the contents of `source` into `destination`, asking about names both have.
+    func merge(_ source: URL, into destination: URL, _ target: OperationsTarget) {
+        Task { _ = await perform(.mergeInto(source: source, target: destination), in: target) }
+    }
+
     /// One item is renamed in place, several together.
     func rename(_ target: OperationsTarget) {
         let items = target.table.selectedItems
@@ -114,7 +123,13 @@ import ExplorerCore
         if items.count == 1 {
             target.table.beginRename(first.url)
         } else {
-            BatchRenameSheet.present(items: items, in: target.window)
+            let ticket = target.table.selectionTicket
+            BatchRenameSheet.present(items: items, in: target.window) { [self] renames in
+                Task {
+                    let result = await perform(.batchRename(renames), in: target)
+                    target.table.selectWhenListed(result.created, ticket: ticket)
+                }
+            }
         }
     }
 
@@ -166,10 +181,11 @@ import ExplorerCore
 
     func undo(_ target: OperationsTarget) {
         let ticket = target.table.selectionTicket
+        let name = undoTitle.map { $0.replacingOccurrences(of: "Undo ", with: "Undoing ") }
         Task {
-            began()
-            let result = await journal.undo(using: queue)
-            await ended()
+            let run = began(name ?? "Undoing\u{2026}", in: target)
+            let result = await journal.undo(using: queue, started: follower(run))
+            await ended(run)
             guard let result else { return }
             finish(result, in: target, ticket: ticket)
             if !result.errors.isEmpty { report(result.errors, title: "Not everything could be undone.", in: target) }
@@ -178,12 +194,14 @@ import ExplorerCore
 
     func redo(_ target: OperationsTarget) {
         let ticket = target.table.selectionTicket
+        let name = redoTitle.map { $0.replacingOccurrences(of: "Redo ", with: "Redoing ") }
         Task {
-            began()
+            let run = began(name ?? "Redoing\u{2026}", in: target)
             let result = await journal.redo(
-                using: queue, conflicts: conflictResolver(target.window), errors: errorResolver(target.window)
+                using: queue, conflicts: conflictResolver(run), errors: errorResolver(run),
+                started: follower(run)
             )
-            await ended()
+            await ended(run)
             if let result { finish(result, in: target, ticket: ticket) }
         }
     }
@@ -199,24 +217,47 @@ import ExplorerCore
     private func perform(
         _ operation: FileOperation, in target: OperationsTarget, errors: ErrorResolver? = nil
     ) async -> OperationResult {
-        began()
+        let run = began(ProgressText.title(operation), in: target)
         let result = await journal.perform(
-            operation, using: queue, conflicts: conflictResolver(target.window),
-            errors: errors ?? errorResolver(target.window, isBatch: operation.isBatchRename)
+            operation, using: queue, conflicts: conflictResolver(run),
+            errors: errors ?? errorResolver(run, isBatch: operation.isBatchRename), started: follower(run)
         )
-        await ended()
+        await ended(run)
         target.state.reload()
         return result
     }
 
-    private func began() {
+    private func began(_ title: String, in target: OperationsTarget) -> OperationRun {
         running += 1
         undoTitle = nil
         redoTitle = nil
+        onBusyChange?(true)
+        let run = OperationRun(title: title, window: target.window)
+        // Only what takes a while is listed.
+        run.reveal = Task { [panel] in
+            guard (try? await Task.sleep(for: .milliseconds(500))) != nil, !Task.isCancelled else { return }
+            panel.add(run)
+        }
+        return run
     }
 
-    private func ended() async {
+    private func follower(_ run: OperationRun) -> @Sendable (OperationHandle) -> Void {
+        { [panel] handle in
+            Task { @MainActor in
+                run.attach(handle)
+                for await progress in handle.progress {
+                    run.progress = progress
+                    panel.update(run)
+                }
+            }
+        }
+    }
+
+    private func ended(_ run: OperationRun) async {
+        run.reveal?.cancel()
+        panel.remove(run)
         running -= 1
+        onBusyChange?(running > 0)
         let undo = await journal.undoTitle
         let redo = await journal.redoTitle
         guard running == 0 else { return }
@@ -226,47 +267,12 @@ import ExplorerCore
 
     // MARK: - Asking
 
-    /// Stands in until the conflict sheet is built. Always answers: with no window, by skipping.
-    private func conflictResolver(_ window: NSWindow) -> ConflictResolver {
-        { [weak window] request in
-            await Self.ask(request, in: window)
-        }
+    private func conflictResolver(_ run: OperationRun) -> ConflictResolver {
+        { request in await ConflictSheet.ask(request, for: run) }
     }
 
-    private func errorResolver(_ window: NSWindow, isBatch: Bool = false) -> ErrorResolver {
-        { [weak window] error in
-            await Self.ask(error, isBatch: isBatch, in: window)
-        }
-    }
-
-    private static func ask(_ request: ConflictRequest, in window: NSWindow?) async -> (ConflictChoice, Bool) {
-        guard let window, window.isVisible else { return (.skip, false) }
-        let alert = NSAlert()
-        alert.messageText = "\u{201C}\(request.existing.lastPathComponent)\u{201D} already exists."
-        for title in ["Replace", "Skip", "Keep Both"] { alert.addButton(withTitle: title) }
-        // Return must not replace.
-        alert.buttons[0].keyEquivalent = ""
-        alert.buttons[1].keyEquivalent = "\r"
-        switch await alert.beginSheetModal(for: window) {
-        case .alertFirstButtonReturn: return (.replace, false)
-        case .alertThirdButtonReturn: return (.keepBoth, false)
-        default: return (.skip, false)
-        }
-    }
-
-    private static func ask(_ error: OperationError, isBatch: Bool, in window: NSWindow?) async -> (ErrorChoice, Bool) {
-        guard let window, window.isVisible else { return (.cancel, false) }
-        let alert = NSAlert()
-        alert.messageText = "\u{201C}\(error.url.lastPathComponent)\u{201D} couldn't be processed."
-        alert.informativeText = error.message
-        // A batch rename is all or none, so there is nothing to skip to.
-        let choices: [(String, ErrorChoice)] = isBatch
-            ? [("Cancel", .cancel), ("Retry", .retry)]
-            : [("Skip", .skip), ("Retry", .retry), ("Cancel", .cancel)]
-        for (title, _) in choices { alert.addButton(withTitle: title) }
-        let response = await alert.beginSheetModal(for: window)
-        let index = response.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
-        return (choices.indices.contains(index) ? choices[index].1 : .cancel, false)
+    private func errorResolver(_ run: OperationRun, isBatch: Bool = false) -> ErrorResolver {
+        { error in await OperationErrorSheet.ask(error, isBatch: isBatch, for: run) }
     }
 
     private func report(_ errors: [OperationError], title: String, in target: OperationsTarget) {

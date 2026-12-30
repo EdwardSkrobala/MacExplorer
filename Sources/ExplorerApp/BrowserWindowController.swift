@@ -249,7 +249,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         if let target { work(target) }
     }
 
+    /// UI checks only: nothing in the app merges folders yet, which is what asks about conflicts.
+    func mergeForUITest(_ source: URL, into destination: URL) {
+        withTarget { operations.merge(source, into: destination, $0) }
+    }
+
     private func setUpFileOperations() {
+        operations.onBusyChange = { [weak statusBar] in statusBar?.showWorking($0) }
         fileTable.onRename = { [weak self] url, typed in
             self?.withTarget { self?.operations.applyRename($0, of: url, to: typed) }
         }

@@ -1,4 +1,5 @@
 import AppKit
+import ExplorerCore
 
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
     private let options: LaunchOptions
@@ -8,7 +9,8 @@ import AppKit
 
     init(options: LaunchOptions) {
         self.options = options
-        operations = OperationsController(playsSounds: !options.uiTest)
+        let queue = options.copyRate.map(FileOperationQueue.init(copyBytesPerSecondForTesting:)) ?? FileOperationQueue()
+        operations = OperationsController(playsSounds: !options.uiTest, queue: queue)
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -37,6 +39,7 @@ import AppKit
         browser.showWindow(nil)
         NSApp.activate()
         self.browser = browser
+        if let merge = options.merge { browser.mergeForUITest(merge.source, into: merge.target) }
     }
 
     func applicationWillTerminate(_ notification: Notification) {

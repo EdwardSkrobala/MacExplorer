@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// Runs file operations off the main thread. Operations run independently of each other.
 public actor FileOperationQueue {
@@ -8,6 +9,13 @@ public actor FileOperationQueue {
 
     public init() {
         self.init(allowClone: true)
+    }
+
+    /// For the UI checks: copies byte by byte, no faster than this, so that one lasts long enough
+    /// to be watched and cancelled.
+    public init(copyBytesPerSecondForTesting rate: Int) {
+        let pace = CopyPace(rate: rate)
+        self.init(allowClone: false, hooks: EngineHooks(didCopyChunk: { bytes, _ in pace.wait(after: bytes) }))
     }
 
     /// For tests.
@@ -69,6 +77,26 @@ struct EngineHooks: Sendable {
     /// The home folder and the user whose files may be removed; the real ones if nil.
     var home: String?
     var user: uid_t?
+}
+
+/// Holds a copy back to a rate.
+private final class CopyPace: Sendable {
+    private let rate: Int
+    private let state = Mutex<(start: ContinuousClock.Instant, bytes: Int64)?>(nil)
+
+    init(rate: Int) { self.rate = max(rate, 1) }
+
+    /// `bytes` is how much of the current file is done; fewer than before means a new file.
+    func wait(after bytes: Int64) {
+        let start = state.withLock { state in
+            let start = state.map { bytes >= $0.bytes ? $0.start : .now } ?? .now
+            state = (start, bytes)
+            return start
+        }
+        let due = start + .seconds(Double(bytes) / Double(rate))
+        let wait = (due - .now) / .seconds(1)
+        if wait > 0 { Thread.sleep(forTimeInterval: wait) }
+    }
 }
 
 /// Copies block their thread for long, which the cooperative pool is not made for.
