@@ -69,6 +69,14 @@ private func watch(_ folder: URL) async throws -> (FolderWatcher, Recorder) {
         #expect(recorder.events == [])
     }
 
+    @Test func aRescanOnlyCountsForTheFolderItsChildrenOrAbove() {
+        func concerns(_ path: String) -> Bool { FolderWatcher.rescanConcerns(path, folder: "/a/b") }
+        for path in ["/a/b", "/a/b/", "/a/b/c", "/a/b/c/", "/a", "/a/", "/"] { #expect(concerns(path), "\(path)") }
+        for path in ["/a/b/c/d", "/a/b/c/d/e/", "/a/bc", "/a/c", "/x"] { #expect(!concerns(path), "\(path)") }
+        #expect(FolderWatcher.rescanConcerns("/x", folder: "/"))
+        #expect(!FolderWatcher.rescanConcerns("/x/y", folder: "/"))
+    }
+
     @Test func burstIsCoalesced() async throws {
         let tmp = try TempDir()
         defer { tmp.remove() }

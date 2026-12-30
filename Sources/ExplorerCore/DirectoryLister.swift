@@ -56,7 +56,9 @@ public enum DirectoryLister {
             // Symlinks, possible packages and hidden extensions need a closer look.
             if type == VLNK.rawValue || finderFlags & finderExtensionHidden != 0
                 || (isDirectory && (name.contains(".") || finderFlags & finderHasBundle != 0)) {
-                items.append(item(for: resolved.appending(path: name), in: folder, keys: nameKeys))
+                if let item = item(for: resolved.appending(path: name), in: folder, keys: nameKeys) {
+                    items.append(item)
+                }
                 return
             }
             items.append(FileItem(
@@ -142,17 +144,43 @@ public enum DirectoryLister {
             throw listingError(error, folder: folder)
         }
         let customIcons = keys == allKeys ? customIconNames(folder) : nil
-        // The slow part of a large listing, so a cancelled task stops here.
-        return try contents.map { url throws(ListingError) in
-            guard !Task.isCancelled else { throw .cancelled }
-            return item(for: url, in: folder, keys: keys, customIcons: customIcons)
-        }
+        return try items(for: contents, in: folder, keys: keys, customIcons: customIcons)
     }
 
+    /// The items for the entries of `folder` that are still there.
+    static func items(
+        for contents: [URL], in folder: URL, keys: Set<URLResourceKey>, customIcons: Set<String>? = nil
+    ) throws(ListingError) -> [FileItem] {
+        // The slow part of a large listing, so a cancelled task stops here.
+        var items: [FileItem] = []
+        items.reserveCapacity(contents.count)
+        for url in contents {
+            guard !Task.isCancelled else { throw .cancelled }
+            if let item = item(for: url, in: folder, keys: keys, customIcons: customIcons) { items.append(item) }
+        }
+        // Entries may have gone because the folder itself has, which is not an empty folder.
+        if items.count < contents.count, isMissing(folder.resolvingSymlinksInPath()) {
+            throw .notFound(folder)
+        }
+        return items
+    }
+
+    /// True only if there is certainly nothing there.
+    private static func isMissing(_ url: URL) -> Bool {
+        var info = stat()
+        return lstat(url.path(percentEncoded: false), &info) != 0 && errno == ENOENT
+    }
+
+    /// Nil if the entry has gone since its name was read.
     private static func item(
         for url: URL, in folder: URL, keys: Set<URLResourceKey>, customIcons: Set<String>? = nil
-    ) -> FileItem {
+    ) -> FileItem? {
         let values = try? url.resourceValues(forKeys: keys)
+        // Only asked when something is amiss, so that a listing pays no extra system call.
+        if values?.isDirectory == nil || keys == allKeys && values?.localizedTypeDescription == nil,
+           isMissing(url) {
+            return nil
+        }
         let isSymlink = values?.isSymbolicLink ?? false
 
         // A symlink's own values describe the link, so folder-ness comes from the target.

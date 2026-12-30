@@ -57,7 +57,12 @@ final class StatusBarView: NSVisualEffectView {
         return label
     }
 
-    func showItemCount(_ count: Int) {
+    /// Nil shows nothing, as for a folder that could not be listed.
+    func showItemCount(_ count: Int?) {
+        guard let count else {
+            items.stringValue = ""
+            return
+        }
         items.stringValue = count == 1 ? "1 item" : "\(count.formatted()) items"
     }
 

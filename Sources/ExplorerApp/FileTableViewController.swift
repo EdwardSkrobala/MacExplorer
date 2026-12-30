@@ -503,7 +503,7 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
         select(row: state.selectionHint.flatMap(row(of:)) ?? 0)
     }
 
-    /// The user has asked for the folder to be read again.
+    /// The user has asked for the folder to be read again, as it is or with other items shown.
     func willRefresh() {
         isRefreshing = true
     }
