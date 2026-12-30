@@ -10,11 +10,13 @@ extension URL {
 
 /// The nav row: Back, Forward, Up and Recent, then the address bar and the search field.
 final class NavBarView: NSVisualEffectView {
+    var onToggleSidebar: (() -> Void)?
     var onBack: (() -> Void)?
     var onForward: (() -> Void)?
     var onUp: (() -> Void)?
     var onSelectRecent: ((URL) -> Void)?
 
+    private let sidebarToggle = NavBarView.button("sidebar.left", label: "Sidebar", identifier: "sidebarToggle")
     private let back = NavBarView.button("chevron.left", label: "Back", identifier: "navBack")
     private let forward = NavBarView.button("chevron.right", label: "Forward", identifier: "navForward")
     private let up = NavBarView.button("arrow.up", label: "Up", identifier: "navUp")
@@ -33,7 +35,7 @@ final class NavBarView: NSVisualEffectView {
         setAccessibilityIdentifier("navRow")
 
         for (button, action) in [
-            (back, #selector(goBack)), (forward, #selector(goForward)),
+            (sidebarToggle, #selector(toggleSidebar)), (back, #selector(goBack)), (forward, #selector(goForward)),
             (up, #selector(goUp)), (recent, #selector(showRecent)),
         ] {
             button.target = self
@@ -45,7 +47,7 @@ final class NavBarView: NSVisualEffectView {
         searchField.placeholderString = "Search"
         searchField.setAccessibilityIdentifier("searchField")
 
-        let buttons = NSStackView(views: [back, forward, up, recent])
+        let buttons = NSStackView(views: [sidebarToggle, back, forward, up, recent])
         buttons.spacing = 4
         for view in [buttons, addressBar, searchField] {
             view.translatesAutoresizingMaskIntoConstraints = false
@@ -90,6 +92,7 @@ final class NavBarView: NSVisualEffectView {
         return button
     }
 
+    @objc private func toggleSidebar() { onToggleSidebar?() }
     @objc private func goBack() { onBack?() }
     @objc private func goForward() { onForward?() }
     @objc private func goUp() { onUp?() }

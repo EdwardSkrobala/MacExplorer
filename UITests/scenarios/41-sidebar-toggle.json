@@ -1,0 +1,13 @@
+{
+  "name": "sidebar-toggle",
+  "open": "$FIXTURES",
+  "steps": [
+    {"waitFor": "sidebar", "timeoutMs": 3000},
+    {"key": "s", "mods": ["control", "command"]},
+    {"assertHidden": "sidebar"},
+    {"key": "s", "mods": ["control", "command"]},
+    {"waitFor": "sidebar"},
+    {"click": "sidebarToggle"},
+    {"assertHidden": "sidebar"}
+  ]
+}

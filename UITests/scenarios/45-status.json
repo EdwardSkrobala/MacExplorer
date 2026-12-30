@@ -1,0 +1,16 @@
+{
+  "name": "status",
+  "open": "$FIXTURES",
+  "steps": [
+    {"assertValue": {"id": "statusItems", "equals": "9 items"}},
+    {"assertFocused": "fileTable"},
+    {"type": "file2"},
+    {"assertValue": {"id": "statusSelection", "contains": "1 item selected"}},
+    {"assertValue": {"id": "statusSelection", "contains": "4 bytes"}},
+    {"key": "a", "mods": ["command"]},
+    {"assertValue": {"id": "statusSelection", "contains": "9 items selected"}},
+    {"assertValue": {"id": "statusSelection", "contains": "bytes"}},
+    {"assertValue": {"id": "statusFree", "contains": "available on"}},
+    {"screenshot": "status"}
+  ]
+}

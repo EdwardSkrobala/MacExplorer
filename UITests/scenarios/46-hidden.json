@@ -1,0 +1,16 @@
+{
+  "name": "hidden",
+  "open": "$FIXTURES",
+  "steps": [
+    {"assertRowCount": {"id": "fileTable", "equals": 9}},
+    {"key": ".", "mods": ["command", "shift"]},
+    {"assertRowCount": {"id": "fileTable", "equals": 10}},
+    {"assertValue": {"id": "statusItems", "equals": "10 items"}},
+    {"screenshot": "hidden"},
+    {"clickRow": {"id": "fileTable", "title": ".hidden"}},
+    {"screenshot": "hidden-selected"},
+    {"key": ".", "mods": ["command", "shift"]},
+    {"assertRowCount": {"id": "fileTable", "equals": 9}},
+    {"assertValue": {"id": "statusItems", "equals": "9 items"}}
+  ]
+}

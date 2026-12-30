@@ -14,6 +14,7 @@ let package = Package(
         .executableTarget(name: "ExplorerApp", dependencies: ["ExplorerCore"]),
         .executableTarget(name: "axdrive"),
         .testTarget(name: "ExplorerCoreTests", dependencies: ["ExplorerCore"]),
+        .testTarget(name: "ExplorerAppTests", dependencies: ["ExplorerApp", "ExplorerCore"]),
     ],
     swiftLanguageModes: [.v6]
 )

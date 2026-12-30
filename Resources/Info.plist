@@ -7,7 +7,11 @@
 	<key>CFBundleIdentifier</key>
 	<string>local.explorer.app</string>
 	<key>CFBundleName</key>
-	<string>Explorer</string>
+	<string>MacExplorer</string>
+	<key>CFBundleDisplayName</key>
+	<string>MacExplorer</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
 	<key>CFBundleExecutable</key>
 	<string>Explorer</string>
 	<key>CFBundlePackageType</key>

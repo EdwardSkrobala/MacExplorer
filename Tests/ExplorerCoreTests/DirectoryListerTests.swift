@@ -33,6 +33,20 @@ private func items(in folder: URL, showHidden: Bool = false) throws -> [String: 
         #expect(!file.kind.isEmpty)
     }
 
+    @Test func dateAddedFilledInDetailedPass() throws {
+        let tmp = try TempDir()
+        defer { tmp.remove() }
+        try tmp.dir("A")
+        try tmp.file("b.txt")
+
+        for item in try DirectoryLister.list(tmp.url, showHidden: false) {
+            #expect(item.dateAdded != nil, "\(item.name)")
+        }
+        for item in try DirectoryLister.listNames(tmp.url, showHidden: false) {
+            #expect(item.dateAdded == nil, "\(item.name)")
+        }
+    }
+
     @Test func cancelledTaskStopsListing() async throws {
         let tmp = try TempDir()
         defer { tmp.remove() }
@@ -213,6 +227,7 @@ private func items(in folder: URL, showHidden: Bool = false) throws -> [String: 
                 #expect(item.size == nil)
                 #expect(item.dateModified == nil)
                 #expect(item.dateCreated == nil)
+                #expect(item.dateAdded == nil)
                 #expect(item.kind == (item.isDirectory ? "Folder" : ""))
             }
         }

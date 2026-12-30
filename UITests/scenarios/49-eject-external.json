@@ -1,0 +1,15 @@
+{
+  "name": "eject-external",
+  "setup": ["./scripts/ui-volume.sh create"],
+  "cleanup": ["./scripts/ui-volume.sh destroy"],
+  "open": "$FIXTURES",
+  "steps": [
+    {"clickRow": {"id": "sidebar", "title": "MXTest"}},
+    {"clickRow": {"id": "fileTable", "title": "Inside"}},
+    {"key": "return"},
+    {"assertValue": {"id": "addressBar", "equals": "/Volumes/MXTest/Inside"}},
+    {"shell": "hdiutil info | awk -v image=\"$BUILD/mxtest.dmg\" '/^image-path/ { ours = index($0, image) > 0 } ours && /^\\/dev\\/disk/ { print $1; exit }' | xargs -I{} hdiutil detach {} -quiet"},
+    {"assertValue": {"id": "addressBar", "equals": "$HOME"}, "timeoutMs": 10000},
+    {"assertNoRow": {"id": "sidebar", "title": "MXTest"}}
+  ]
+}

@@ -8,9 +8,20 @@ class TextCellView: NSTableCellView {
 
     fileprivate let label = NSTextField(labelWithString: "")
     private let leading: CGFloat
+    private let colour: NSColor
+    private let dimmedColour: NSColor
+    /// True for a hidden item.
+    fileprivate var isDimmed = false {
+        didSet { applyColour() }
+    }
 
-    init(identifier: NSUserInterfaceItemIdentifier, leading: CGFloat = 2) {
+    init(
+        identifier: NSUserInterfaceItemIdentifier, leading: CGFloat = 2,
+        colour: NSColor = .secondaryLabelColor, dimmedColour: NSColor = .tertiaryLabelColor
+    ) {
         self.leading = leading
+        self.colour = colour
+        self.dimmedColour = dimmedColour
         super.init(frame: .zero)
         self.identifier = identifier
         label.lineBreakMode = .byTruncatingTail
@@ -21,6 +32,21 @@ class TextCellView: NSTableCellView {
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) is not supported")
+    }
+
+    /// A column beside the name.
+    func configure(_ text: String, dimmed: Bool) {
+        label.stringValue = text
+        isDimmed = dimmed
+    }
+
+    override var backgroundStyle: NSView.BackgroundStyle {
+        didSet { applyColour() }
+    }
+
+    /// Hidden items are a shade fainter, as in Finder, except on the highlight of a selected row.
+    private func applyColour() {
+        label.textColor = isDimmed && backgroundStyle != .emphasized ? dimmedColour : colour
     }
 
     override func resizeSubviews(withOldSize oldSize: NSSize) {
@@ -41,7 +67,7 @@ final class NameCellView: TextCellView {
     private var iconKey: IconCache.Key?
 
     init(identifier: NSUserInterfaceItemIdentifier) {
-        super.init(identifier: identifier, leading: 24)
+        super.init(identifier: identifier, leading: 24, colour: .labelColor, dimmedColour: .secondaryLabelColor)
         icon.imageScaling = .scaleProportionallyUpOrDown
         addSubview(icon)
         imageView = icon
@@ -59,6 +85,8 @@ final class NameCellView: TextCellView {
 
     func configure(_ item: FileItem, icons: IconCache) {
         label.stringValue = item.name
+        isDimmed = item.isHidden
+        icon.alphaValue = item.isHidden ? 0.5 : 1
         let key = IconCache.Key(item)
         iconKey = key
         if let cached = icons.cachedIcon(for: key) {

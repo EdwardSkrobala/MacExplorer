@@ -75,6 +75,109 @@ struct AXClient {
         return firstText(in: row)
     }
 
+    /// The row of a table or outline whose title, or else first text, is `title`.
+    func row(titled title: String, in table: AXUIElement) -> AXUIElement? {
+        rows(table).first {
+            attribute($0, kAXTitleAttribute) as? String == title || firstText(in: $0) == title
+        }
+    }
+
+    /// Each row's title, or else its first text.
+    func rowNames(_ table: AXUIElement) -> [String] {
+        rows(table).map {
+            if let title = attribute($0, kAXTitleAttribute) as? String, !title.isEmpty { return title }
+            return firstText(in: $0) ?? ""
+        }
+    }
+
+    /// The first text of the topmost row in view.
+    func topRowName(_ table: AXUIElement) -> String? {
+        elements(table, kAXVisibleRowsAttribute).first.flatMap(firstText)
+    }
+
+    private func rows(_ table: AXUIElement) -> [AXUIElement] {
+        elements(table, kAXRowsAttribute)
+    }
+
+    func title(_ element: AXUIElement) -> String? {
+        attribute(element, kAXTitleAttribute) as? String
+    }
+
+    /// True if the element or anything in it has this help text (a tool tip).
+    func hasHelp(_ help: String, _ element: AXUIElement) -> Bool {
+        attribute(element, kAXHelpAttribute) as? String == help
+            || elements(element, kAXChildrenAttribute).contains { hasHelp(help, $0) }
+    }
+
+    /// The column header buttons of a table. A hidden column's has no width.
+    func headers(_ table: AXUIElement) -> [AXUIElement] {
+        guard let header = element(table, kAXHeaderAttribute) else { return [] }
+        return elements(header, kAXChildrenAttribute).filter { (frame($0)?.width ?? 0) >= 1 && title($0) != nil }
+    }
+
+    /// In screen coordinates, from the top left.
+    func frame(_ element: AXUIElement) -> CGRect? {
+        var frame = CGRect.zero
+        guard let position = attribute(element, kAXPositionAttribute), let size = attribute(element, kAXSizeAttribute),
+              AXValueGetValue(position as! AXValue, .cgPoint, &frame.origin),
+              AXValueGetValue(size as! AXValue, .cgSize, &frame.size)
+        else { return nil }
+        return frame
+    }
+
+    var windowFrame: CGRect? { elements(app, kAXWindowsAttribute).first.flatMap(frame) }
+
+    /// Where to aim at a row: just inside its first text, where the name is.
+    func rowPoint(_ row: AXUIElement) -> CGPoint? {
+        guard let frame = firstTextElement(in: row).flatMap(frame) ?? frame(row) else { return nil }
+        return CGPoint(x: frame.minX + min(12, frame.width / 2), y: frame.midY)
+    }
+
+    /// A menu item of an open context menu, or of anything but the menu bar.
+    func menuItem(titled title: String) -> AXUIElement? {
+        outsideMenuBar(role: kAXMenuItemRole) { self.title($0) == title }
+    }
+
+    var hasOpenMenu: Bool { outsideMenuBar(role: kAXMenuRole) { _ in true } != nil }
+
+    private func outsideMenuBar(role wanted: String, where matches: (AXUIElement) -> Bool) -> AXUIElement? {
+        var queue = elements(app, kAXChildrenAttribute)
+        var next = 0
+        while next < queue.count, next < 20_000 {
+            let element = queue[next]
+            next += 1
+            let role = attribute(element, kAXRoleAttribute) as? String
+            if role == kAXMenuBarRole { continue }
+            if role == wanted, matches(element) { return element }
+            queue += elements(element, kAXChildrenAttribute)
+        }
+        return nil
+    }
+
+    /// The process whose element is on top at `point`.
+    static func owner(at point: CGPoint) -> pid_t? {
+        var found: AXUIElement?
+        var pid: pid_t = 0
+        guard AXUIElementCopyElementAtPosition(
+            AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &found
+        ) == .success, let found, AXUIElementGetPid(found, &pid) == .success else { return nil }
+        return pid
+    }
+
+    /// Selects a row as a click would; rows have no press action.
+    func select(_ row: AXUIElement) -> Bool {
+        AXUIElementSetAttributeValue(row, kAXSelectedAttribute as CFString, kCFBooleanTrue) == .success
+    }
+
+    /// True if the element is marked hidden or takes no room.
+    func isHidden(_ element: AXUIElement) -> Bool {
+        if attribute(element, kAXHiddenAttribute) as? Bool == true { return true }
+        guard let value = attribute(element, kAXSizeAttribute), CFGetTypeID(value) == AXValueGetTypeID()
+        else { return false }
+        var size = CGSize.zero
+        return AXValueGetValue(value as! AXValue, .cgSize, &size) && size.width < 1
+    }
+
     func press(_ element: AXUIElement) -> Bool {
         let result = AXUIElementPerformAction(element, kAXPressAction as CFString)
         // A press that opens a menu does not return until the menu closes, and times out.
@@ -82,9 +185,13 @@ struct AXClient {
     }
 
     private func firstText(in element: AXUIElement) -> String? {
+        firstTextElement(in: element).flatMap(value)
+    }
+
+    private func firstTextElement(in element: AXUIElement) -> AXUIElement? {
         let role = attribute(element, kAXRoleAttribute) as? String
-        if role == kAXStaticTextRole || role == kAXTextFieldRole { return value(element) }
-        return elements(element, kAXChildrenAttribute).lazy.compactMap { firstText(in: $0) }.first
+        if role == kAXStaticTextRole || role == kAXTextFieldRole { return element }
+        return elements(element, kAXChildrenAttribute).lazy.compactMap { firstTextElement(in: $0) }.first
     }
 
     private func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {

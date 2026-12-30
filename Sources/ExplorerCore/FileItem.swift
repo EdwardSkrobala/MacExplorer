@@ -17,10 +17,15 @@ public struct FileItem: Hashable, Sendable, Identifiable {
     public let size: Int64?
     public let dateModified: Date?
     public let dateCreated: Date?
+    /// When the item was put into its folder.
+    public let dateAdded: Date?
     /// Localized type description, "Folder" for directories.
     public let kind: String
     /// A Finder alias file, or a file with a custom icon: its icon is not its type's.
     public let hasOwnIcon: Bool
+
+    /// Of the display name, so empty if the name hides it. Stored: sorting compares it often.
+    public let fileExtension: String
 
     /// The extension whose icon this item shares with every such file; nil if it needs its own.
     public var sharedIconExtension: String? {
@@ -31,10 +36,11 @@ public struct FileItem: Hashable, Sendable, Identifiable {
     public init(
         url: URL, name: String, isDirectory: Bool, isPackage: Bool, isHidden: Bool,
         isSymlink: Bool, isBrokenSymlink: Bool, size: Int64?, dateModified: Date?,
-        dateCreated: Date?, kind: String, hasOwnIcon: Bool = false
+        dateCreated: Date?, dateAdded: Date? = nil, kind: String, hasOwnIcon: Bool = false
     ) {
         self.url = url
         self.name = name
+        fileExtension = (name as NSString).pathExtension
         self.isDirectory = isDirectory
         self.isPackage = isPackage
         self.isHidden = isHidden
@@ -43,6 +49,7 @@ public struct FileItem: Hashable, Sendable, Identifiable {
         self.size = size
         self.dateModified = dateModified
         self.dateCreated = dateCreated
+        self.dateAdded = dateAdded
         self.kind = kind
         self.hasOwnIcon = hasOwnIcon
     }

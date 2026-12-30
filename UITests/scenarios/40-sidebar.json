@@ -1,0 +1,10 @@
+{
+  "name": "sidebar",
+  "open": "$FIXTURES",
+  "steps": [
+    {"waitFor": "sidebar", "timeoutMs": 3000},
+    {"clickRow": {"id": "sidebar", "title": "Home"}},
+    {"assertValue": {"id": "addressBar", "equals": "$HOME"}},
+    {"screenshot": "sidebar"}
+  ]
+}

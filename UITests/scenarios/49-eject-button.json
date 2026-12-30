@@ -1,0 +1,14 @@
+{
+  "name": "eject-button",
+  "setup": ["./scripts/ui-volume.sh create"],
+  "cleanup": ["./scripts/ui-volume.sh destroy"],
+  "open": "$FIXTURES",
+  "steps": [
+    {"clickRow": {"id": "sidebar", "title": "MXTest"}},
+    {"assertValue": {"id": "addressBar", "equals": "/Volumes/MXTest"}},
+    {"assertRow": {"id": "fileTable", "title": "Inside"}},
+    {"click": "eject-MXTest"},
+    {"assertValue": {"id": "addressBar", "equals": "$HOME"}, "timeoutMs": 10000},
+    {"assertNoRow": {"id": "sidebar", "title": "MXTest"}}
+  ]
+}

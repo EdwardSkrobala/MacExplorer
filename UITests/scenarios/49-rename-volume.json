@@ -1,0 +1,16 @@
+{
+  "name": "rename-volume",
+  "setup": ["./scripts/ui-volume.sh create"],
+  "cleanup": ["./scripts/ui-volume.sh destroy"],
+  "open": "/Volumes/MXTest/Inside",
+  "steps": [
+    {"assertValue": {"id": "statusFree", "contains": "available on MXTest"}},
+    {"assertTitle": {"id": "breadcrumbSegment-0", "equals": "MXTest"}},
+    {"shell": "diskutil rename /Volumes/MXTest MXRenamed >/dev/null"},
+    {"assertValue": {"id": "addressBar", "equals": "/Volumes/MXRenamed/Inside"}, "timeoutMs": 10000},
+    {"assertValue": {"id": "statusFree", "contains": "available on MXRenamed"}},
+    {"assertTitle": {"id": "breadcrumbSegment-0", "equals": "MXRenamed"}},
+    {"assertRow": {"id": "sidebar", "title": "MXRenamed"}},
+    {"assertNoRow": {"id": "sidebar", "title": "MXTest"}}
+  ]
+}

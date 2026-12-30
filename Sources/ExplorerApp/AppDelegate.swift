@@ -10,9 +10,16 @@ import AppKit
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = makeMainMenu()
+        switch options.appearance {
+        case "light": NSApp.appearance = NSAppearance(named: .aqua)
+        case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
+        default: break
+        }
 
+        // A UI test restores only from the throwaway suite it names, never the user's defaults.
+        let defaults = options.uiTest ? options.stateSuite.flatMap { UserDefaults(suiteName: $0) } : .standard
         let browser = BrowserWindowController(
-            start: options.openPath ?? .homeDirectory, persists: !options.uiTest
+            open: options.openPath, persists: !options.uiTest, saver: defaults.map(WindowStateSaver.init)
         )
         if let window = browser.window {
             if options.uiTest {
@@ -28,6 +35,10 @@ import AppKit
         self.browser = browser
     }
 
+    func applicationWillTerminate(_ notification: Notification) {
+        browser?.saveState()
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
@@ -35,7 +46,7 @@ import AppKit
     private func makeMainMenu() -> NSMenu {
         let windowMenu = makeWindowMenu()
         let menu = NSMenu()
-        for submenu in [makeAppMenu(), makeEditMenu(), windowMenu] {
+        for submenu in [makeAppMenu(), makeEditMenu(), makeViewMenu(), windowMenu] {
             let item = NSMenuItem()
             item.submenu = submenu
             menu.addItem(item)
@@ -46,7 +57,12 @@ import AppKit
 
     private func makeAppMenu() -> NSMenu {
         let menu = NSMenu()
-        menu.addItem(withTitle: "Hide Explorer", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        menu.addItem(
+            withTitle: "About MacExplorer",
+            action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: ""
+        )
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Hide MacExplorer",action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         let others = menu.addItem(
             withTitle: "Hide Others", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h"
         )
@@ -55,7 +71,23 @@ import AppKit
             withTitle: "Show All", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: ""
         )
         menu.addItem(.separator())
-        menu.addItem(withTitle: "Quit Explorer", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        menu.addItem(withTitle: "Quit MacExplorer", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        return menu
+    }
+
+    /// No targets: the actions reach the browser window through the responder chain.
+    private func makeViewMenu() -> NSMenu {
+        let menu = NSMenu(title: "View")
+        let hidden = menu.addItem(
+            withTitle: "Show Hidden Files",
+            action: #selector(BrowserWindowController.toggleHiddenFiles), keyEquivalent: "."
+        )
+        hidden.keyEquivalentModifierMask = [.command, .shift]
+        let sidebar = menu.addItem(
+            withTitle: "Hide Sidebar",
+            action: #selector(BrowserWindowController.toggleSidebarPane), keyEquivalent: "s"
+        )
+        sidebar.keyEquivalentModifierMask = [.control, .command]
         return menu
     }
 

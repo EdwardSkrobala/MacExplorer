@@ -1,7 +1,7 @@
 import Foundation
 
 public enum SortKey: String, Sendable, Codable, CaseIterable {
-    case name, dateModified, kind, size
+    case name, dateModified, kind, size, dateCreated, dateAdded, fileExtension
 }
 
 public struct FileSortDescriptor: Sendable, Codable, Equatable {
@@ -24,20 +24,37 @@ extension Array where Element == FileItem {
             // Folders stay on top in both directions.
             if d.foldersFirst, a.isDirectory != b.isDirectory { return a.isDirectory }
 
-            // Like Finder, a missing size or date sorts last in both directions.
-            if d.key == .dateModified, (a.dateModified == nil) != (b.dateModified == nil) { return b.dateModified == nil }
-            if d.key == .size, (a.size == nil) != (b.size == nil) { return b.size == nil }
+            // Like Finder, a missing value sorts last in both directions.
+            let aMissing = a.lacks(d.key)
+            if aMissing != b.lacks(d.key) { return !aMissing }
 
             var order: ComparisonResult = switch d.key {
             case .name: .orderedSame
             case .dateModified: compareValues(a.dateModified, b.dateModified)
             case .kind: a.kind.localizedStandardCompare(b.kind)
             case .size: compareValues(a.size, b.size)
+            case .dateCreated: compareValues(a.dateCreated, b.dateCreated)
+            case .dateAdded: compareValues(a.dateAdded, b.dateAdded)
+            case .fileExtension: a.fileExtension.localizedStandardCompare(b.fileExtension)
             }
             if order == .orderedSame { order = a.name.localizedStandardCompare(b.name) }
             // Display names can collide (hidden extensions); keep the order stable across listings.
             if order == .orderedSame { order = a.url.path.compare(b.url.path) }
             return order == (d.ascending ? .orderedAscending : .orderedDescending)
+        }
+    }
+}
+
+extension FileItem {
+    /// Whether there is no value to sort by.
+    fileprivate func lacks(_ key: SortKey) -> Bool {
+        switch key {
+        case .name, .kind: false
+        case .dateModified: dateModified == nil
+        case .size: size == nil
+        case .dateCreated: dateCreated == nil
+        case .dateAdded: dateAdded == nil
+        case .fileExtension: fileExtension.isEmpty
         }
     }
 }

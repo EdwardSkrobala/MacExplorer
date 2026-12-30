@@ -13,6 +13,8 @@ private let specDefaults: [(KeyChord, Command)] = [
     (chord("return"), .openSelection),
     (chord("l", .command), .editAddress), (chord("d", .option), .editAddress),
     (chord("f5"), .refresh), (chord("r", .command), .refresh),
+    (chord("s", [.control, .command]), .toggleSidebar),
+    (chord(".", [.command, .shift]), .toggleHiddenFiles),
 ]
 
 @Suite struct KeyBindingsTests {
@@ -22,6 +24,21 @@ private let specDefaults: [(KeyChord, Command)] = [
         }
         let total = Command.allCases.reduce(0) { $0 + KeyBindings.defaults.chords(for: $1).count }
         #expect(total == specDefaults.count)
+    }
+
+    @Test func newDefaultsBound() {
+        #expect(KeyBindings.defaults.chords(for: .toggleSidebar) == [chord("s", [.control, .command])])
+        #expect(KeyBindings.defaults.chords(for: .toggleHiddenFiles) == [chord(".", [.command, .shift])])
+        // Persisted by name and matched in this order.
+        #expect(Command.allCases.suffix(3) == [.refresh, .toggleSidebar, .toggleHiddenFiles])
+    }
+
+    @Test func savedBindingsWithoutNewCommandsGetDefaults() throws {
+        let old = ["goBack", "goForward", "goUp", "openSelection", "editAddress", "refresh"]
+        let bindings = try decode(Dictionary(uniqueKeysWithValues: old.map { ($0, [Any]()) }))
+
+        #expect(bindings.chords(for: .toggleSidebar) == KeyBindings.defaults.chords(for: .toggleSidebar))
+        #expect(bindings.chords(for: .toggleHiddenFiles) == KeyBindings.defaults.chords(for: .toggleHiddenFiles))
     }
 
     @Test func deleteKeyNotBack() {
