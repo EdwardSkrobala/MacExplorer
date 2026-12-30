@@ -1,6 +1,14 @@
 import Foundation
 
-/// Back/forward/recent state of one tab. URLs are compared by standardized path.
+extension URL {
+    /// The absolute path with `.`, `..`, repeated and trailing slashes removed by text alone.
+    /// Unlike `standardizedFileURL` it never reads the disk, so it is safe on the main thread.
+    public var lexicalPath: String {
+        PathParser.lexicallyNormalized(absoluteURL.path(percentEncoded: false))
+    }
+}
+
+/// Back/forward/recent state of one tab. URLs are compared by lexical path.
 public struct NavigationHistory: Sendable {
     private static let recentLimit = 10
 
@@ -21,7 +29,7 @@ public struct NavigationHistory: Sendable {
 
     /// No-op if `url` is the current folder.
     public mutating func visit(_ url: URL) {
-        guard url.standardizedFileURL.path != current.standardizedFileURL.path else { return }
+        guard url.lexicalPath != current.lexicalPath else { return }
         backStack.append(current)
         forwardStack.removeAll()
         show(url)
@@ -49,14 +57,14 @@ public struct NavigationHistory: Sendable {
 
     /// Nil for "/".
     public static func parent(of url: URL) -> URL? {
-        let url = url.standardizedFileURL
-        return url.path == "/" ? nil : url.deletingLastPathComponent()
+        let path = url.lexicalPath
+        return path == "/" ? nil : URL(filePath: path, directoryHint: .isDirectory).deletingLastPathComponent()
     }
 
     private mutating func show(_ url: URL) {
         current = url
-        let path = url.standardizedFileURL.path
-        recent.removeAll { $0.standardizedFileURL.path == path }
+        let path = url.lexicalPath
+        recent.removeAll { $0.lexicalPath == path }
         recent.insert(url, at: 0)
         if recent.count > Self.recentLimit { recent.removeLast() }
     }

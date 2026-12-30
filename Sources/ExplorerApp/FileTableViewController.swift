@@ -156,8 +156,10 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
     }
 
     private func row(of url: URL) -> Int? {
-        // Standardizing drops "/private", which the listed URLs may or may not have.
-        let paths = [url.path, url.standardizedFileURL.path]
+        // /tmp, /var and /etc are links into "/private", which either side may or may not spell out.
+        let path = url.lexicalPath
+        let alias = path.hasPrefix("/private/") ? String(path.dropFirst("/private".count)) : "/private" + path
+        let paths = [url.path, path, alias]
         return items.firstIndex { paths.contains($0.url.path) }
     }
 

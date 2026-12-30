@@ -68,7 +68,7 @@ final class AddressBarView: NSView, NSTextFieldDelegate {
     /// Follows the current folder. In edit mode the typed text is left alone.
     func show(_ folder: URL) {
         self.folder = folder
-        let path = folder.standardizedFileURL.path
+        let path = folder.lexicalPath
         guard path != self.path else { return }
         self.path = path
         NSAccessibility.post(element: self, notification: .valueChanged)

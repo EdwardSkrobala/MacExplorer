@@ -121,11 +121,26 @@ private func expect(
         #expect(PathParser.segments(for: odd).last?.title == "a/b")
     }
 
-    @Test func segmentsUnderVolumesStartAtVolume() {
+    @Test func volumeRootOfHomeIsStartupVolume() throws {
+        let root = try #require(PathParser.volumeRoot(for: .homeDirectory))
+
+        #expect(root.url.path == "/")
+        #expect(root.name == (try volumeName(URL(filePath: "/"))))
+    }
+
+    @Test func segmentsUseVolumeRoot() throws {
+        let home = URL.homeDirectory
+        let root = try #require(PathParser.volumeRoot(for: home))
+
+        #expect(PathParser.segments(for: home).first?.url == root.url)
+    }
+
+    /// A folder under /Volumes that is not a mounted volume is a plain folder of the startup volume.
+    @Test func segmentsOfMissingVolumeStartAtStartupVolume() throws {
         let segments = PathParser.segments(for: URL(filePath: "/Volumes/NoSuchDisk/x"))
 
-        #expect(segments.map(\.title) == ["NoSuchDisk", "x"])
-        #expect(segments.map { $0.url.path } == ["/Volumes/NoSuchDisk", "/Volumes/NoSuchDisk/x"])
+        #expect(segments.map(\.title).dropFirst() == ["Volumes", "NoSuchDisk", "x"])
+        #expect(segments.map { $0.url.path } == ["/", "/Volumes", "/Volumes/NoSuchDisk", "/Volumes/NoSuchDisk/x"])
     }
 
     @Test(.enabled(if: externalVolume != nil, "no external volume mounted"))

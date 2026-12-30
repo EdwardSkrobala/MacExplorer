@@ -87,4 +87,25 @@ private func path(_ url: URL?) -> String? {
         _ = history.goForward()
         #expect(history.recent.map { $0.path } == ["/b", "/a"])
     }
+
+    @Test func lexicalPathStripsDotsAndTrailingSlash() {
+        #expect(folder("/a/./b/../c/").lexicalPath == "/a/c")
+        #expect(folder("/a//b").lexicalPath == "/a/b")
+        #expect(folder("/").lexicalPath == "/")
+        #expect(folder("/a/../..").lexicalPath == "/")
+        // Lexical: "/private" stays, whatever the disk says.
+        #expect(folder("/private/tmp/").lexicalPath == "/private/tmp")
+    }
+
+    @Test func historyComparesLexically() {
+        var history = NavigationHistory(start: folder("/a/c"))
+
+        history.visit(folder("/a/b/../c"))
+        #expect(!history.canGoBack)
+
+        history.visit(folder("/d"))
+        history.visit(folder("/a/b/../c"))
+        #expect(history.recent.map(\.lexicalPath) == ["/a/c", "/d"])
+        #expect(NavigationHistory.parent(of: folder("/a/b/../c"))?.lexicalPath == "/a")
+    }
 }
