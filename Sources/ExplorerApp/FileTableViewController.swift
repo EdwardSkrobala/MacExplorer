@@ -1,25 +1,10 @@
 import AppKit
 import ExplorerCore
 
-/// Return is handled here until a command dispatcher takes over the key bindings.
-private final class FileTableView: NSTableView {
-    var onReturn: (() -> Void)?
-
-    override func keyDown(with event: NSEvent) {
-        // Return and keypad Enter.
-        let isReturn = event.keyCode == 36 || event.keyCode == 76
-        if isReturn, event.modifierFlags.isDisjoint(with: [.command, .option, .control, .shift]) {
-            onReturn?()
-        } else {
-            super.keyDown(with: event)
-        }
-    }
-}
-
 /// The current folder as a sortable list, or the reason it cannot be listed.
 final class FileTableViewController: NSViewController, NSTableViewDataSource, NSTableViewDelegate {
     private let state: BrowserState
-    private let table = FileTableView()
+    private let table = NSTableView()
     private let scroll = NSScrollView()
     private let message = NSTextField(labelWithString: "")
     private let icons = IconCache()
@@ -95,7 +80,6 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
         table.delegate = self
         table.target = self
         table.doubleAction = #selector(openClickedRow)
-        table.onReturn = { [weak self] in self?.openSelection() }
     }
 
     /// Brings the table in line with `state`, keeping selection and scroll within a folder.
@@ -161,8 +145,10 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
         scroll.isHidden = error != nil
     }
 
+    var isFocused: Bool { view.window?.firstResponder === table }
+
     /// Opens every selected file, then enters the first selected folder.
-    private func openSelection() {
+    func openSelection() {
         // While the next folder loads, the rows still belong to the previous one.
         guard folder == state.history.current else { return }
         let selected = table.selectedRowIndexes.map { items[$0] }

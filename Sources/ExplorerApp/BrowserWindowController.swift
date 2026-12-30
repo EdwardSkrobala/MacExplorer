@@ -2,12 +2,14 @@ import AppKit
 import ExplorerCore
 
 /// The window shell: tab strip, nav row and content, top to bottom.
-final class BrowserWindowController: NSWindowController {
+final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     private let tabStrip = TabStripView()
-    private let navRow = NSVisualEffectView()
     private let content = NSBox()
     /// Stands in for the address bar: the current path as plain text.
     private let addressBar = NSTextField(labelWithString: "")
+    private let navBar: NavBarView
+    private let dispatcher = CommandDispatcher(bindings: .defaults)
+    private var keyMonitor: Any?
     private let state: BrowserState
     private let fileTable: FileTableViewController
     private var isShowingAlert = false
@@ -15,6 +17,7 @@ final class BrowserWindowController: NSWindowController {
     init(start: URL, persists: Bool) {
         state = BrowserState(start: start, persists: persists)
         fileTable = FileTableViewController(state: state)
+        navBar = NavBarView(addressBar: addressBar)
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1000, height: 650),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -26,6 +29,7 @@ final class BrowserWindowController: NSWindowController {
         window.minSize = NSSize(width: 640, height: 400)
         super.init(window: window)
         shouldCascadeWindows = false
+        window.delegate = self
 
         layoutViews(in: window)
         showLocation()
@@ -34,12 +38,43 @@ final class BrowserWindowController: NSWindowController {
             self?.fileTable.update()
         }
         state.onBrokenLink = { [weak self] in self?.showBrokenLinkAlert() }
+        setUpCommands()
         state.reload()
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) is not supported")
+    }
+
+    private func setUpCommands() {
+        navBar.onBack = { [weak self] in self?.state.goBack() }
+        navBar.onForward = { [weak self] in self?.state.goForward() }
+        navBar.onUp = { [weak self] in self?.state.goUp() }
+        navBar.onSelectRecent = { [weak self] in self?.state.navigate(to: $0) }
+
+        // `editAddress` has no handler until there is an address field to edit.
+        dispatcher.handlers = [
+            .goBack: { [weak self] in self?.state.goBack() },
+            .goForward: { [weak self] in self?.state.goForward() },
+            .goUp: { [weak self] in self?.state.goUp() },
+            .openSelection: { [weak self] in self?.fileTable.openSelection() },
+            .refresh: { [weak self] in self?.state.reload() },
+        ]
+        dispatcher.isAvailable = { [weak self] command in
+            command != .openSelection || self?.fileTable.isFocused == true
+        }
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            // Not ours if it goes to another window, or to a sheet on this one.
+            guard let self, let window, event.window === window else { return event }
+            let isTextInput = window.firstResponder is NSText
+            return dispatcher.handle(event, firstResponderIsTextInput: isTextInput) ? nil : event
+        }
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+        keyMonitor = nil
     }
 
     /// One alert, however many broken links were opened at once.
@@ -58,24 +93,21 @@ final class BrowserWindowController: NSWindowController {
         window?.title = title
         tabStrip.title = title
         addressBar.stringValue = folder.standardizedFileURL.path
+        navBar.update(state.history)
     }
 
     private func layoutViews(in window: NSWindow) {
         guard let root = window.contentView else { return }
-        navRow.material = .headerView
-        navRow.blendingMode = .withinWindow
         content.boxType = .custom
         content.titlePosition = .noTitle
         content.borderWidth = 0
         content.contentViewMargins = .zero
         content.fillColor = .controlBackgroundColor
-        for (view, identifier) in [(navRow as NSView, "navRow"), (content, "content")] {
-            view.setAccessibilityElement(true)
-            view.setAccessibilityRole(.group)
-            view.setAccessibilityIdentifier(identifier)
-        }
+        content.setAccessibilityElement(true)
+        content.setAccessibilityRole(.group)
+        content.setAccessibilityIdentifier("content")
 
-        for view in [tabStrip, navRow, content] {
+        for view in [tabStrip, navBar, content] {
             view.translatesAutoresizingMaskIntoConstraints = false
             root.addSubview(view)
             view.leadingAnchor.constraint(equalTo: root.leadingAnchor).isActive = true
@@ -92,21 +124,16 @@ final class BrowserWindowController: NSWindowController {
         addressBar.lineBreakMode = .byTruncatingHead
         addressBar.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         addressBar.setAccessibilityIdentifier("addressBar")
-        addressBar.translatesAutoresizingMaskIntoConstraints = false
-        navRow.addSubview(addressBar)
 
         NSLayoutConstraint.activate([
-            addressBar.leadingAnchor.constraint(equalTo: navRow.leadingAnchor, constant: 12),
-            addressBar.trailingAnchor.constraint(lessThanOrEqualTo: navRow.trailingAnchor, constant: -12),
-            addressBar.centerYAnchor.constraint(equalTo: navRow.centerYAnchor),
             separator.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             separator.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            separator.bottomAnchor.constraint(equalTo: navRow.bottomAnchor),
+            separator.bottomAnchor.constraint(equalTo: navBar.bottomAnchor),
             tabStrip.topAnchor.constraint(equalTo: root.topAnchor),
             tabStrip.heightAnchor.constraint(equalToConstant: 36),
-            navRow.topAnchor.constraint(equalTo: tabStrip.bottomAnchor),
-            navRow.heightAnchor.constraint(equalToConstant: 40),
-            content.topAnchor.constraint(equalTo: navRow.bottomAnchor),
+            navBar.topAnchor.constraint(equalTo: tabStrip.bottomAnchor),
+            navBar.heightAnchor.constraint(equalToConstant: 40),
+            content.topAnchor.constraint(equalTo: navBar.bottomAnchor),
             content.bottomAnchor.constraint(equalTo: root.bottomAnchor),
         ])
     }

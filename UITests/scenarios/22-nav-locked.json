@@ -1,0 +1,10 @@
+{
+  "name": "nav-locked",
+  "open": "$FIXTURES/Locked",
+  "steps": [
+    {"waitFor": "listingMessage"},
+    {"key": "up", "mods": ["option"]},
+    {"assertValue": {"id": "addressBar", "equals": "$FIXTURES"}},
+    {"assertFocused": "fileTable"}
+  ]
+}
