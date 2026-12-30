@@ -1,0 +1,213 @@
+import AppKit
+import ExplorerCore
+
+/// Return is handled here until a command dispatcher takes over the key bindings.
+private final class FileTableView: NSTableView {
+    var onReturn: (() -> Void)?
+
+    override func keyDown(with event: NSEvent) {
+        // Return and keypad Enter.
+        let isReturn = event.keyCode == 36 || event.keyCode == 76
+        if isReturn, event.modifierFlags.isDisjoint(with: [.command, .option, .control, .shift]) {
+            onReturn?()
+        } else {
+            super.keyDown(with: event)
+        }
+    }
+}
+
+/// The current folder as a sortable list, or the reason it cannot be listed.
+final class FileTableViewController: NSViewController, NSTableViewDataSource, NSTableViewDelegate {
+    private let state: BrowserState
+    private let table = FileTableView()
+    private let scroll = NSScrollView()
+    private let message = NSTextField(labelWithString: "")
+    private let icons = IconCache()
+
+    /// What the table shows; `state` may be ahead of it until `update()`.
+    private var items: [FileItem] = []
+    private var folder: URL?
+    /// True until the user picks a row, so the default selection can follow a re-sort.
+    private var selectionIsDefault = true
+    private var isUpdating = false
+
+    init(state: BrowserState) {
+        self.state = state
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
+
+    override func loadView() {
+        view = NSView()
+        makeTable()
+
+        scroll.documentView = table
+        scroll.hasVerticalScroller = true
+        scroll.hasHorizontalScroller = true
+        scroll.autohidesScrollers = true
+
+        message.textColor = .secondaryLabelColor
+        message.alignment = .center
+        message.isHidden = true
+        message.setAccessibilityIdentifier("listingMessage")
+
+        for subview in [scroll, message] {
+            subview.translatesAutoresizingMaskIntoConstraints = false
+            view.addSubview(subview)
+        }
+        NSLayoutConstraint.activate([
+            scroll.topAnchor.constraint(equalTo: view.topAnchor),
+            scroll.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            message.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            message.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+        ])
+    }
+
+    private func makeTable() {
+        let columns: [(SortKey, String, CGFloat, NSTextAlignment)] = [
+            (.name, "Name", 420, .left),
+            (.dateModified, "Date Modified", 190, .left),
+            (.kind, "Kind", 160, .left),
+            (.size, "Size", 90, .right),
+        ]
+        for (key, title, width, alignment) in columns {
+            let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(key.rawValue))
+            column.title = title
+            column.width = width
+            column.minWidth = 60
+            column.headerCell.alignment = alignment
+            column.sortDescriptorPrototype = NSSortDescriptor(key: key.rawValue, ascending: true)
+            table.addTableColumn(column)
+        }
+        table.style = .inset
+        table.rowSizeStyle = .custom
+        table.rowHeight = 22
+        table.usesAlternatingRowBackgroundColors = true
+        table.allowsMultipleSelection = true
+        table.allowsTypeSelect = true
+        table.columnAutoresizingStyle = .firstColumnOnlyAutoresizingStyle
+        table.sortDescriptors = [NSSortDescriptor(key: state.sort.key.rawValue, ascending: state.sort.ascending)]
+        table.setAccessibilityIdentifier("fileTable")
+        table.dataSource = self
+        table.delegate = self
+        table.target = self
+        table.doubleAction = #selector(openClickedRow)
+        table.onReturn = { [weak self] in self?.openSelection() }
+    }
+
+    /// Brings the table in line with `state`, keeping selection and scroll within a folder.
+    func update() {
+        guard let listed = state.listedFolder else { return }
+        let isNewFolder = listed != folder
+        let selected = Set(table.selectedRowIndexes.map { items[$0].url })
+        let oldURLs = items.map(\.url)
+        items = state.items
+        folder = listed
+
+        isUpdating = true
+        defer { isUpdating = false }
+
+        if !isNewFolder, oldURLs == items.map(\.url) {
+            // Same rows in the same order, as when the metadata arrives: redraw in place.
+            table.reloadData(
+                forRowIndexes: IndexSet(items.indices),
+                columnIndexes: IndexSet(table.tableColumns.indices)
+            )
+        } else {
+            table.reloadData()
+            if isNewFolder { selectionIsDefault = true }
+            if selectionIsDefault {
+                selectDefaultRow()
+            } else {
+                let rows = items.indices.filter { selected.contains(items[$0].url) }
+                table.selectRowIndexes(IndexSet(rows), byExtendingSelection: false)
+            }
+        }
+
+        showError(state.listingError)
+        if isNewFolder { view.window?.makeFirstResponder(table) }
+    }
+
+    /// The folder we came from if it is here, else the first row.
+    private func selectDefaultRow() {
+        guard !items.isEmpty else { return }
+        let previous = state.cameFrom?.standardizedFileURL.path
+        let row = items.firstIndex { $0.url.standardizedFileURL.path == previous } ?? 0
+        table.selectRowIndexes([row], byExtendingSelection: false)
+        table.scrollRowToVisible(row)
+    }
+
+    private func showError(_ error: ListingError?) {
+        message.stringValue = switch error {
+        case nil: ""
+        case .accessDenied: "You don't have permission to view this folder."
+        case .notFound: "This folder no longer exists."
+        case .notADirectory, .other: "This folder can't be opened."
+        }
+        message.isHidden = error == nil
+        scroll.isHidden = error != nil
+    }
+
+    /// Opens every selected file, then enters the first selected folder.
+    private func openSelection() {
+        // While the next folder loads, the rows still belong to the previous one.
+        guard folder == state.history.current else { return }
+        let selected = table.selectedRowIndexes.map { items[$0] }
+        for item in selected where !item.isDirectory { state.open(item) }
+        if let directory = selected.first(where: \.isDirectory) { state.open(directory) }
+    }
+
+    @objc private func openClickedRow() {
+        // -1 for a double-click on the header or below the rows.
+        guard folder == state.history.current, items.indices.contains(table.clickedRow) else { return }
+        state.open(items[table.clickedRow])
+    }
+
+    // MARK: - Data source and delegate
+
+    func numberOfRows(in tableView: NSTableView) -> Int {
+        items.count
+    }
+
+    func tableView(_ tableView: NSTableView, sortDescriptorsDidChange oldDescriptors: [NSSortDescriptor]) {
+        guard let chosen = tableView.sortDescriptors.first, let key = chosen.key.flatMap(SortKey.init) else { return }
+        state.sort = FileSortDescriptor(key: key, ascending: chosen.ascending, foldersFirst: state.sort.foldersFirst)
+    }
+
+    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        guard let identifier = tableColumn?.identifier, let key = SortKey(rawValue: identifier.rawValue) else {
+            return nil
+        }
+        let item = items[row]
+        let reused = tableView.makeView(withIdentifier: identifier, owner: nil)
+        if key == .name {
+            let cell = reused as? NameCellView ?? NameCellView(identifier: identifier)
+            cell.configure(item, icons: icons)
+            return cell
+        }
+        let cell = reused as? TextCellView ?? TextCellView(identifier: identifier)
+        cell.textField?.textColor = .secondaryLabelColor
+        cell.textField?.alignment = key == .size ? .right : .left
+        cell.textField?.stringValue = switch key {
+        case .dateModified: Formatters.dateModified(item)
+        case .kind: item.kind
+        case .size: Formatters.size(item)
+        case .name: item.name
+        }
+        return cell
+    }
+
+    func tableView(_ tableView: NSTableView, typeSelectStringFor tableColumn: NSTableColumn?, row: Int) -> String? {
+        tableColumn?.identifier.rawValue == SortKey.name.rawValue ? items[row].name : nil
+    }
+
+    func tableViewSelectionDidChange(_ notification: Notification) {
+        if !isUpdating { selectionIsDefault = false }
+    }
+}

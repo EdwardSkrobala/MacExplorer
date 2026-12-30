@@ -1,0 +1,15 @@
+{
+  "name": "table",
+  "open": "$FIXTURES",
+  "steps": [
+    {"waitFor": "fileTable"},
+    {"assertRowCount": {"id": "fileTable", "equals": 9}},
+    {"assertFocused": "fileTable"},
+    {"type": "Al"},
+    {"assertSelectedName": {"id": "fileTable", "equals": "Alpha"}},
+    {"key": "return"},
+    {"assertValue": {"id": "addressBar", "equals": "$FIXTURES/Alpha"}},
+    {"assertSelectedName": {"id": "fileTable", "equals": "Nested"}},
+    {"screenshot": "table"}
+  ]
+}

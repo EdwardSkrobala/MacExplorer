@@ -1,12 +1,19 @@
 import AppKit
+import ExplorerCore
 
 /// The window shell: tab strip, nav row and content, top to bottom.
 final class BrowserWindowController: NSWindowController {
     private let tabStrip = TabStripView()
     private let navRow = NSVisualEffectView()
     private let content = NSBox()
+    /// Stands in for the address bar: the current path as plain text.
+    private let addressBar = NSTextField(labelWithString: "")
+    private let state: BrowserState
+    private let fileTable: FileTableViewController
 
     init(start: URL) {
+        state = BrowserState(start: start)
+        fileTable = FileTableViewController(state: state)
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1000, height: 650),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -19,16 +26,27 @@ final class BrowserWindowController: NSWindowController {
         super.init(window: window)
         shouldCascadeWindows = false
 
-        // Display names need a metadata fetch, which the main thread must not do.
-        let title = start.lastPathComponent.replacingOccurrences(of: ":", with: "/")
-        window.title = title
-        tabStrip.title = title
         layoutViews(in: window)
+        showLocation()
+        state.onChange = { [weak self] in
+            self?.showLocation()
+            self?.fileTable.update()
+        }
+        state.reload()
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) is not supported")
+    }
+
+    private func showLocation() {
+        let folder = state.history.current
+        // Display names need a metadata fetch, which the main thread must not do.
+        let title = folder.lastPathComponent.replacingOccurrences(of: ":", with: "/")
+        window?.title = title
+        tabStrip.title = title
+        addressBar.stringValue = folder.standardizedFileURL.path
     }
 
     private func layoutViews(in window: NSWindow) {
@@ -58,7 +76,18 @@ final class BrowserWindowController: NSWindowController {
         separator.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(separator)
 
+        content.contentView = fileTable.view
+
+        addressBar.lineBreakMode = .byTruncatingHead
+        addressBar.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        addressBar.setAccessibilityIdentifier("addressBar")
+        addressBar.translatesAutoresizingMaskIntoConstraints = false
+        navRow.addSubview(addressBar)
+
         NSLayoutConstraint.activate([
+            addressBar.leadingAnchor.constraint(equalTo: navRow.leadingAnchor, constant: 12),
+            addressBar.trailingAnchor.constraint(lessThanOrEqualTo: navRow.trailingAnchor, constant: -12),
+            addressBar.centerYAnchor.constraint(equalTo: navRow.centerYAnchor),
             separator.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             separator.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             separator.bottomAnchor.constraint(equalTo: navRow.bottomAnchor),
