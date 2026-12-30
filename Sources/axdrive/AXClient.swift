@@ -90,6 +90,11 @@ struct AXClient {
         }
     }
 
+    /// The first text of the topmost row in view.
+    func topRowName(_ table: AXUIElement) -> String? {
+        elements(table, kAXVisibleRowsAttribute).first.flatMap(firstText)
+    }
+
     private func rows(_ table: AXUIElement) -> [AXUIElement] {
         elements(table, kAXRowsAttribute)
     }

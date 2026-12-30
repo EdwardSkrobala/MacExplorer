@@ -12,6 +12,8 @@ import os
     /// What to select in a newly listed folder if it is there: the folder just left, or the
     /// file asked for.
     private(set) var selectionHint: URL?
+    /// True once `items` have their metadata, the last pass of a load.
+    private(set) var isDetailed = false
 
     var sort: FileSortDescriptor {
         didSet {
@@ -57,8 +59,12 @@ import os
     /// Bumped whenever `items` is replaced, so a slow re-sort cannot bring back old ones.
     private(set) var revision = 0
 
-    init(start: URL, persists: Bool) {
-        history = NavigationHistory(start: start)
+    convenience init(start: URL, persists: Bool) {
+        self.init(history: NavigationHistory(start: start), persists: persists)
+    }
+
+    init(history: NavigationHistory, persists: Bool) {
+        self.history = history
         self.persists = persists
         let saved = persists ? UserDefaults.standard.data(forKey: "sort") : nil
         sort = saved.flatMap { try? JSONDecoder().decode(FileSortDescriptor.self, from: $0) } ?? .default
@@ -77,6 +83,19 @@ import os
         selectionHint = selectionHint.map { $0.relocated(from: old, to: new) ?? $0 }
         onChange?()
         if history.current != previous { reload() }
+    }
+
+    /// Lists the folder a relaunch starts in, once it is known what became of it. Nothing if
+    /// the user has gone elsewhere meanwhile.
+    func resume(_ resolution: WindowState.Resolution, of saved: URL) {
+        guard history.current.lexicalPath == saved.lexicalPath else { return }
+        switch resolution {
+        case .saved: break
+        case .moved(let url): history.relocate(from: saved, to: url)
+        case .fallback(let url): history.replaceCurrent(url)
+        }
+        onChange?()
+        reload()
     }
 
     /// Shows the folder containing `file`, with the file selected.
@@ -159,10 +178,14 @@ import os
                 }
             }
             if let names {
-                guard await apply(await names.value, of: folder, sortedBy: sort, generation: generation) else { return }
+                let listed = await names.value
+                guard await apply(listed, of: folder, detailed: false, sortedBy: sort, generation: generation) else {
+                    return
+                }
                 onListed?(false)
             }
-            guard await apply(await full.value, of: folder, sortedBy: sort, generation: generation) else { return }
+            let listed = await full.value
+            guard await apply(listed, of: folder, detailed: true, sortedBy: sort, generation: generation) else { return }
             onListed?(true)
         }
     }
@@ -188,7 +211,7 @@ import os
 
     /// Publishes a listing unless a newer load has started. False if there is nothing more to do.
     private func apply(
-        _ result: Result<[FileItem], ListingError>, of folder: URL,
+        _ result: Result<[FileItem], ListingError>, of folder: URL, detailed: Bool,
         sortedBy used: FileSortDescriptor, generation: Int
     ) async -> Bool {
         var listed: [FileItem] = []
@@ -205,6 +228,7 @@ import os
         }
         guard generation == self.generation else { return false }
         listedFolder = folder
+        isDetailed = detailed
         items = listed
         listingError = error
         revision += 1

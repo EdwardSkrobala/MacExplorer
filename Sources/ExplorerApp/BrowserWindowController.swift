@@ -18,9 +18,18 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
     private let sizer = SelectionSizer()
     private let volumes = VolumeMonitor()
     private var isShowingAlert = false
+    /// Nil if where we are is neither restored nor saved.
+    private let saver: WindowStateSaver?
+    /// The bookmark of the folder at `path`, made off the main thread as soon as we are there.
+    private var bookmark: (path: String, data: Data?)?
 
-    init(start: URL, persists: Bool) {
-        state = BrowserState(start: start, persists: persists)
+    /// Starts in `open`, or else where the last run left off, or else at home.
+    init(open: URL?, persists: Bool, saver: WindowStateSaver? = nil) {
+        self.saver = saver
+        let saved = saver?.load()
+        var history = saved?.history ?? NavigationHistory(start: open ?? .homeDirectory)
+        if let open { history.visit(open) }
+        state = BrowserState(history: history, persists: persists)
         fileTable = FileTableViewController(state: state, persists: persists)
         sidebar = SidebarViewController(persists: persists)
         split = SidebarSplit(sidebar: sidebar.view, content: fileTable.view, persists: persists)
@@ -41,6 +50,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         layoutViews(in: window)
         showLocation()
         state.onChange = { [weak self] in
+            self?.bookmarkLocation()
+            self?.saver?.scheduleSave()
             self?.showLocation()
             self?.fileTable.update()
             self?.showItemCount()
@@ -56,8 +67,73 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
                 if let window { bench.listed(detailed: detailed, in: window) }
             }
         }
-        state.reload()
+        saver?.snapshot = { [weak self] in self?.windowState }
+        fileTable.onScroll = { [weak saver] in saver?.scheduleSave() }
+        if let saved, open == nil {
+            bookmark = (saved.path, saved.bookmark)
+            resume(saved)
+        } else {
+            bookmarkLocation()
+            saver?.scheduleSave()
+            state.reload()
+        }
         loadRootName()
+    }
+
+    // MARK: - Where we were
+
+    private func resume(_ saved: WindowState) {
+        // Kept from the start, so that quitting before the folder is listed loses nothing.
+        fileTable.restore(saved)
+        let home = URL.homeDirectory
+        // Detached, so that it starts while the main thread is still busy launching.
+        let resolution = Task.detached(priority: .userInitiated) {
+            WindowState.resolveFolder(path: saved.path, bookmark: saved.bookmark, home: home)
+        }
+        Task {
+            let resolution = await resolution.value
+            let folder = URL(filePath: saved.path, directoryHint: .isDirectory)
+            guard state.history.current.lexicalPath == folder.lexicalPath else { return }
+            var place: WindowState? = saved
+            switch resolution {
+            case .saved: break
+            case .moved(let url): place?.relocate(from: folder, to: url)
+            case .fallback: place = nil
+            }
+            fileTable.restore(place)
+            state.resume(resolution, of: folder)
+        }
+    }
+
+    private var windowState: WindowState {
+        let place = fileTable.place
+        let path = state.history.current.lexicalPath
+        return WindowState(
+            history: state.history, bookmark: bookmark?.path == path ? bookmark?.data : nil,
+            selection: place.selection, scroll: place.scroll
+        )
+    }
+
+    private func bookmarkLocation() {
+        let folder = state.history.current
+        let path = folder.lexicalPath
+        guard saver != nil, bookmark?.path != path else { return }
+        bookmark = (path, nil)
+        Task {
+            let data = await Self.bookmarkData(of: folder)
+            guard bookmark?.path == path else { return }
+            bookmark = (path, data)
+            saver?.scheduleSave()
+        }
+    }
+
+    @concurrent private static func bookmarkData(of folder: URL) async -> Data? {
+        try? folder.bookmarkData()
+    }
+
+    /// Writes where we are now, without waiting.
+    func saveState() {
+        saver?.saveNow()
     }
 
     /// The startup volume's name is read from disk, so it arrives after the window does.
@@ -83,6 +159,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         fileTable.onSelectionChange = { [weak self] in
             guard let self else { return }
             sizer.show($0, isUsers: fileTable.isSelectionUsers)
+            saver?.scheduleSave()
         }
         // Before `onChange`, so the free space is read at the new path.
         volumes.onRename = { [weak self] in self?.state.relocate(from: $0, to: $1) }
@@ -184,6 +261,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
     }
 
     func windowWillClose(_ notification: Notification) {
+        saveState()
         statusBar.setRefreshesPeriodically(false)
         sizer.cancel()
         state.stopWatching()

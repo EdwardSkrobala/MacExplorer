@@ -16,8 +16,10 @@ import AppKit
         default: break
         }
 
+        // A UI test restores only from the throwaway suite it names, never the user's defaults.
+        let defaults = options.uiTest ? options.stateSuite.flatMap { UserDefaults(suiteName: $0) } : .standard
         let browser = BrowserWindowController(
-            start: options.openPath ?? .homeDirectory, persists: !options.uiTest
+            open: options.openPath, persists: !options.uiTest, saver: defaults.map(WindowStateSaver.init)
         )
         if let window = browser.window {
             if options.uiTest {
@@ -31,6 +33,10 @@ import AppKit
         browser.showWindow(nil)
         NSApp.activate()
         self.browser = browser
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        browser?.saveState()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }

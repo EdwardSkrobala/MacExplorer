@@ -31,6 +31,8 @@ enum StepAction {
     case assertRow(id: String, title: String, help: String?)
     case assertNoRow(id: String, title: String)
     case screenshotScreen(name: String)
+    case relaunch
+    case assertTopRow(id: String, equals: String)
 }
 
 /// Where the mouse goes: an element, one of a table's rows, or one of its column headers.
@@ -124,6 +126,9 @@ struct Step {
             action = .assertRow(
                 id: try field("id"), title: try field("title"), help: (value as? [String: Any])?["help"] as? String
             )
+        // Quits with Command-Q and opens again, without --open.
+        case "relaunch": action = .relaunch
+        case "assertTopRow": action = .assertTopRow(id: try field("id"), equals: try field("equals"))
         case "assertNoRow": action = .assertNoRow(id: try field("id"), title: try field("title"))
         case "sleepMs":
             guard let ms = value as? Int, ms >= 0 else { throw ScenarioError("sleepMs takes a number of 0 or more") }
@@ -140,6 +145,8 @@ struct Scenario {
     /// Folder passed to the app as `--open`.
     let open: String?
     let steps: [Step]
+    /// Added to the app's environment.
+    let env: [String: String]
     /// Shell commands run before the app is launched.
     let setup: [String]
     /// Shell commands run after the app has gone, whether or not the scenario passed.
@@ -161,7 +168,7 @@ struct Scenario {
             }
         }
         return Scenario(
-            name: name, open: json["open"] as? String, steps: parsed,
+            name: name, open: json["open"] as? String, steps: parsed, env: json["env"] as? [String: String] ?? [:],
             setup: json["setup"] as? [String] ?? [], cleanup: json["cleanup"] as? [String] ?? []
         )
     }

@@ -7,6 +7,9 @@ struct LaunchOptions {
     let uiTest: Bool
     /// `EXPLORER_APPEARANCE=light|dark`, in UI tests only: the app's own look, not the system's.
     let appearance: String?
+    /// `EXPLORER_STATE_SUITE=<name>`, in UI tests only: the defaults suite that where we were is
+    /// restored from and saved to.
+    let stateSuite: String?
 
     static func parse(_ args: [String], env: [String: String]) -> LaunchOptions {
         var openPath: URL?
@@ -16,7 +19,8 @@ struct LaunchOptions {
         }
         let uiTest = env["EXPLORER_UI_TEST"] == "1"
         return LaunchOptions(
-            openPath: openPath, uiTest: uiTest, appearance: uiTest ? env["EXPLORER_APPEARANCE"] : nil
+            openPath: openPath, uiTest: uiTest, appearance: uiTest ? env["EXPLORER_APPEARANCE"] : nil,
+            stateSuite: uiTest ? env["EXPLORER_STATE_SUITE"] : nil
         )
     }
 }

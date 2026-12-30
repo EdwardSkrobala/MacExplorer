@@ -1,0 +1,41 @@
+{
+  "name": "restore",
+  "open": "$BUILD/state-folder/Sub",
+  "env": {"EXPLORER_STATE_SUITE": "local.explorer.uitest.windowstate"},
+  "setup": [
+    "defaults delete local.explorer.uitest.windowstate 2>/dev/null || true",
+    "rm -rf '$BUILD/state-folder' && mkdir -p '$BUILD/state-folder/Sub' && echo in > '$BUILD/state-folder/Sub/inside.txt' && for i in $(seq -w 1 80); do echo ok > '$BUILD/state-folder/item-'$i; done"
+  ],
+  "cleanup": [
+    "defaults delete local.explorer.uitest.windowstate 2>/dev/null || true",
+    "rm -rf '$BUILD/state-folder'"
+  ],
+  "steps": [
+    {"assertSelectedName": {"id": "fileTable", "equals": "inside.txt"}},
+    {"key": "up", "mods": ["option"]},
+    {"assertValue": {"id": "addressBar", "equals": "$BUILD/state-folder"}},
+    {"assertRowCount": {"id": "fileTable", "equals": 81}},
+    {"assertSelectedName": {"id": "fileTable", "equals": "Sub"}},
+    {"type": "item-60"},
+    {"assertSelectedName": {"id": "fileTable", "equals": "item-60"}},
+    {"key": "up"},
+    {"key": "up"},
+    {"key": "up"},
+    {"key": "up"},
+    {"key": "up"},
+    {"key": "up"},
+    {"key": "up"},
+    {"key": "up"},
+    {"assertSelectedName": {"id": "fileTable", "equals": "item-52"}},
+    {"assertTopRow": {"id": "fileTable", "equals": "item-25"}},
+    {"screenshot": "state-before"},
+    {"relaunch": true},
+    {"assertValue": {"id": "addressBar", "equals": "$BUILD/state-folder"}},
+    {"assertSelectedName": {"id": "fileTable", "equals": "item-52"}},
+    {"assertTopRow": {"id": "fileTable", "equals": "item-25"}},
+    {"assertValue": {"id": "statusSelection", "equals": "1 item selected  3 bytes"}},
+    {"screenshot": "state-after"},
+    {"key": "[", "mods": ["command"]},
+    {"assertValue": {"id": "addressBar", "equals": "$BUILD/state-folder/Sub"}}
+  ]
+}

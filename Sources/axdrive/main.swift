@@ -137,6 +137,15 @@ struct Runner {
         keys = KeySender(pid: process.processIdentifier)
     }
 
+    static func launch(_ app: URL, arguments: [String], env: [String: String]) throws -> Process {
+        let process = Process()
+        process.executableURL = app.appending(path: "Contents/MacOS/Explorer")
+        process.arguments = arguments
+        process.environment = ProcessInfo.processInfo.environment.merging(env) { $1 }
+        try process.run()
+        return process
+    }
+
     func waitForWindow() throws {
         try eventually(10_000) { _ in client.hasWindow ? nil : "no window appeared" }
         try activate()
@@ -300,6 +309,13 @@ struct Runner {
                 let found = names.indices.contains(index) ? names[index] : nil
                 return found == expected ? nil : "row \(index) of \(id) is \(found ?? "missing"), expected \(expected)"
             }
+        case .relaunch:
+            preconditionFailure("handled by run(scenarioFile:app:fixtures:)")
+        case .assertTopRow(let id, let expected):
+            try expect(id) {
+                let found = client.topRowName($0)
+                return found == expected ? nil : "top row of \(id) is \(found ?? "missing"), expected \(expected)"
+            }
         case .assertRowsInOrder(let id, let titles):
             try expect(id) {
                 let names = client.rowNames($0)
@@ -364,32 +380,42 @@ func run(scenarioFile: URL, app: URL, fixtures: URL) -> Bool {
         }
         for command in scenario.setup { try runShell(command) }
 
-        let process = Process()
-        process.executableURL = app.appending(path: "Contents/MacOS/Explorer")
-        process.arguments = scenario.open.map { ["--open", $0] } ?? []
-        process.environment = ProcessInfo.processInfo.environment.merging(["EXPLORER_UI_TEST": "1"]) { $1 }
-        try process.run()
+        let env = scenario.env.merging(["EXPLORER_UI_TEST": "1"]) { $1 }
+        let screens = app.deletingLastPathComponent().appending(path: "screens")
+        var process = try Runner.launch(app, arguments: scenario.open.map { ["--open", $0] } ?? [], env: env)
         defer { terminate(process) }
 
         // Do not leave the app behind if the run is interrupted.
-        let pid = process.processIdentifier
-        let interrupts = [SIGINT, SIGTERM, SIGHUP].map { number in
-            signal(number, SIG_IGN)
-            let source = DispatchSource.makeSignalSource(signal: number, queue: .global())
-            source.setEventHandler { @Sendable in
-                kill(pid, SIGKILL)
-                exit(128 + number)
+        func killOnInterrupt(_ pid: pid_t) -> [any DispatchSourceSignal] {
+            [SIGINT, SIGTERM, SIGHUP].map { number in
+                signal(number, SIG_IGN)
+                let source = DispatchSource.makeSignalSource(signal: number, queue: .global())
+                source.setEventHandler { @Sendable in
+                    kill(pid, SIGKILL)
+                    exit(128 + number)
+                }
+                source.resume()
+                return source
             }
-            source.resume()
-            return source
         }
+        var interrupts = killOnInterrupt(process.processIdentifier)
         defer { interrupts.forEach { $0.cancel() } }
 
-        let runner = Runner(process: process, screens: app.deletingLastPathComponent().appending(path: "screens"))
+        var runner = Runner(process: process, screens: screens)
         try runner.waitForWindow()
         for step in scenario.steps {
             stepNumber += 1
-            try runner.perform(step)
+            guard case .relaunch = step.action else {
+                try runner.perform(step)
+                continue
+            }
+            try runner.keys.press("q", mods: ["command"])
+            try eventually(5000) { _ in process.isRunning ? "the app did not quit" : nil }
+            process = try Runner.launch(app, arguments: [], env: env)
+            interrupts.forEach { $0.cancel() }
+            interrupts = killOnInterrupt(process.processIdentifier)
+            runner = Runner(process: process, screens: screens)
+            try runner.waitForWindow()
         }
         print("PASS \(name)")
         return true

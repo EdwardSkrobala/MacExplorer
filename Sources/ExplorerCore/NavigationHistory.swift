@@ -23,12 +23,26 @@ public struct NavigationHistory: Sendable {
     public private(set) var current: URL
     /// Most recent first, deduplicated, at most 10, includes `current`.
     public private(set) var recent: [URL]
-    private var backStack: [URL] = []
-    private var forwardStack: [URL] = []
+    public private(set) var backStack: [URL] = []
+    public private(set) var forwardStack: [URL] = []
 
     public init(start: URL) {
         current = start
         recent = [start]
+    }
+
+    /// A history as it was before. `current` goes first in `recent` if it is not in it.
+    public init(current: URL, back: [URL], forward: [URL], recent: [URL]) {
+        self.current = current
+        backStack = back
+        forwardStack = forward
+        self.recent = Array(recent.prefix(Self.recentLimit))
+        if !self.recent.contains(where: { $0.lexicalPath == current.lexicalPath }) { replaceCurrent(current) }
+    }
+
+    /// Goes to `url` in place of the current folder, which is left out of Back and Forward.
+    public mutating func replaceCurrent(_ url: URL) {
+        show(url)
     }
 
     public var canGoBack: Bool { !backStack.isEmpty }

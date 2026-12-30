@@ -160,7 +160,7 @@ public struct SidebarModel: Sendable, Equatable {
         return (urls, bookmarks, needsResave)
     }
 
-    private static func isInTrash(_ url: URL) -> Bool {
+    static func isInTrash(_ url: URL) -> Bool {
         let path = url.lexicalPath
         return path.contains("/.Trash/") || path.contains("/.Trashes/")
     }

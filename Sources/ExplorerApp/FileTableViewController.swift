@@ -50,6 +50,10 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
     var confirmOpen: (_ count: Int, _ proceed: @escaping () -> Void) -> Void = { _, proceed in proceed() }
     /// Told the selected items whenever they, or what is known about them, may have changed.
     var onSelectionChange: (([FileItem]) -> Void)?
+    /// Told when the list has been scrolled.
+    var onScroll: (() -> Void)?
+    /// What was selected and scrolled to before a relaunch, until the folder has been listed.
+    private var restoring: (folder: String, selection: [String], scroll: WindowState.Scroll?)?
     /// True if the user made the selection, rather than a navigation or a reload.
     private(set) var isSelectionUsers = false
     /// True from a refresh until its listing is shown, which keeps a user's selection theirs.
@@ -86,6 +90,11 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
         NotificationCenter.default.addObserver(
             self, selector: #selector(tableSpaceChanged),
             name: NSView.frameDidChangeNotification, object: scroll.contentView
+        )
+        scroll.contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(tableScrolled),
+            name: NSView.boundsDidChangeNotification, object: scroll.contentView
         )
 
         message.textColor = .secondaryLabelColor
@@ -161,6 +170,7 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
         table.dataSource = self
         table.delegate = self
         table.onSelectionGesture = { [weak self] in
+            self?.restoring = nil
             self?.isSelectionUsers = true
             self?.reportSelection()
         }
@@ -174,6 +184,10 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
     /// nothing to scroll; tiling makes it as wide as its columns.
     @objc private func tableSpaceChanged() {
         table.tile()
+    }
+
+    @objc private func tableScrolled() {
+        onScroll?()
     }
 
     private var columnLayout: ColumnLayout {
@@ -282,8 +296,67 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
             scroll.reflectScrolledClipView(scroll.contentView)
         }
 
+        restorePlace(rowsMoved: isNewFolder || oldURLs != items.map(\.url))
         showError(state.listingError)
         moveFocus(isNewFolder: isNewFolder)
+    }
+
+    // MARK: - Where we were
+
+    /// Selects and scrolls to these once `folder` is listed. Nil forgets what was asked before.
+    func restore(_ place: WindowState?) {
+        restoring = place.map { ($0.path, $0.selection, $0.scroll) }
+    }
+
+    /// The selected paths and the scroll position in the current folder.
+    var place: (selection: [String], scroll: WindowState.Scroll?) {
+        let current = state.history.current
+        if let restoring, restoring.folder == current.lexicalPath { return (restoring.selection, restoring.scroll) }
+        // While the next folder loads, the rows still belong to the previous one.
+        guard folder == current else { return ([], nil) }
+        let selected = table.selectedRowIndexes.filter(items.indices.contains).map { items[$0].url.path }
+        return (selected, scrollPosition)
+    }
+
+    /// Where the visible rows start, below the header.
+    private var visibleTop: CGFloat {
+        scroll.contentView.bounds.minY + scroll.contentView.contentInsets.top
+    }
+
+    private var scrollPosition: WindowState.Scroll? {
+        guard !items.isEmpty else { return nil }
+        let top = visibleTop
+        var row = table.row(at: NSPoint(x: table.bounds.midX, y: top))
+        if row < 0 { row = top < table.rect(ofRow: 0).minY ? 0 : items.count - 1 }
+        return WindowState.Scroll(path: items[row].url.path, offset: top - table.rect(ofRow: row).minY)
+    }
+
+    /// Applied to each pass of the first listing that moves the rows. The selection is not the
+    /// user's, so no folders are added up.
+    private func restorePlace(rowsMoved: Bool) {
+        guard let restoring else { return }
+        guard folder?.lexicalPath == restoring.folder, state.listingError == nil else {
+            self.restoring = nil
+            return
+        }
+        if state.isDetailed { self.restoring = nil }
+        guard rowsMoved else { return }
+        let wanted = Set(restoring.selection)
+        let rows = IndexSet(items.indices.filter { wanted.contains(items[$0].url.path) })
+        // With all of it gone, the default row stays selected.
+        if !rows.isEmpty || wanted.isEmpty { table.selectRowIndexes(rows, byExtendingSelection: false) }
+        isSelectionUsers = false
+        table.tile()
+        if let position = restoring.scroll,
+           let row = items.firstIndex(where: { $0.url.path == position.path }) {
+            let clip = scroll.contentView
+            var bounds = clip.bounds
+            bounds.origin.y = table.rect(ofRow: row).minY + position.offset - clip.contentInsets.top
+            clip.scroll(to: clip.constrainBoundsRect(bounds).origin)
+            scroll.reflectScrolledClipView(clip)
+        } else if let first = rows.first {
+            table.scrollRowToVisible(first)
+        }
     }
 
     private func reportSelection() {
