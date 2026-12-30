@@ -16,6 +16,10 @@ public enum FileOperation: Sendable {
     case mergeInto(source: URL, target: URL)
     /// Each item gets the new file name, all or none; names may be swapped among them.
     case batchRename([(URL, String)])
+    /// One archive next to the first item: "Name.zip" for one item, "Archive.zip" for several.
+    case compress([URL], format: ArchiveFormat)
+    /// Next to the archive: its one top-level item, or all of them in a folder named after it.
+    case extract(URL)
 }
 
 public struct OperationProgress: Sendable {
@@ -25,10 +29,12 @@ public struct OperationProgress: Sendable {
     public let totalItems: Int
     public let currentName: String
     public let eta: TimeInterval?
+    /// How far along the operation is cannot be told; `totalBytes` is the size of what it reads.
+    public let isIndeterminate: Bool
 
     public init(
         completedBytes: Int64, totalBytes: Int64, completedItems: Int, totalItems: Int,
-        currentName: String, eta: TimeInterval?
+        currentName: String, eta: TimeInterval?, isIndeterminate: Bool = false
     ) {
         self.completedBytes = completedBytes
         self.totalBytes = totalBytes
@@ -36,6 +42,7 @@ public struct OperationProgress: Sendable {
         self.totalItems = totalItems
         self.currentName = currentName
         self.eta = eta
+        self.isIndeterminate = isIndeterminate
     }
 }
 
