@@ -319,7 +319,9 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
         if let restoring, restoring.folder == current.lexicalPath { return (restoring.selection, restoring.scroll) }
         // While the next folder loads, the rows still belong to the previous one.
         guard folder == current else { return ([], nil) }
-        let selected = table.selectedRowIndexes.filter(items.indices.contains).map { items[$0].url.path }
+        let selected = WindowState.selectionToStore(table.selectedRowIndexes.filteredIndexSet(
+            includeInteger: items.indices.contains
+        )) { items[$0].url.path }
         return (selected, scrollPosition)
     }
 

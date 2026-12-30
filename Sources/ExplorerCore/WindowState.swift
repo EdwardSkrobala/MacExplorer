@@ -20,11 +20,21 @@ public struct WindowState: Codable, Equatable, Sendable {
         case moved(URL)
         /// It has gone: its nearest existing parent, or else home.
         case fallback(URL)
+
+        /// The folder to start in.
+        public func folder(saved: URL) -> URL {
+            switch self {
+            case .saved: saved
+            case .moved(let url), .fallback(let url): url
+            }
+        }
     }
 
     /// Of Back and of Forward.
     private static let historyLimit = 50
     private static let version = 1
+    /// Of selected items. A larger selection would be slow to save and to read at launch.
+    public static let selectionLimit = 500
 
     public var path: String
     /// Follows the current folder when it is renamed or moved; `path` is what remains otherwise.
@@ -47,6 +57,13 @@ public struct WindowState: Codable, Equatable, Sendable {
         self.recent = recent
         self.selection = selection
         self.scroll = scroll
+    }
+
+    /// The paths to keep of a selection: all of them, or of too many only the first, the anchor.
+    public static func selectionToStore<Selected: Collection>(
+        _ selected: Selected, path: (Selected.Element) -> String
+    ) -> [String] {
+        selected.count > selectionLimit ? selected.prefix(1).map(path) : selected.map(path)
     }
 
     public init(history: NavigationHistory, bookmark: Data?, selection: [String], scroll: Scroll?) {
@@ -91,10 +108,6 @@ public struct WindowState: Codable, Equatable, Sendable {
         var windows: [WindowState]
     }
 
-    private struct Header: Decodable {
-        var version: Int
-    }
-
     public static func encode(_ windows: [WindowState]) -> Data {
         let encoder = JSONEncoder()
         // So that the same state is the same bytes, and need not be written again.
@@ -105,9 +118,7 @@ public struct WindowState: Codable, Equatable, Sendable {
 
     /// Nil if the data is corrupt or of another version.
     public static func decode(_ data: Data) -> [WindowState]? {
-        let decoder = JSONDecoder()
-        guard (try? decoder.decode(Header.self, from: data))?.version == version,
-              let stored = try? decoder.decode(Stored.self, from: data)
+        guard let stored = try? JSONDecoder().decode(Stored.self, from: data), stored.version == version
         else { return nil }
         return stored.windows.filter { $0.path.hasPrefix("/") }
     }

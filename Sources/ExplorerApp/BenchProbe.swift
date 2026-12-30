@@ -26,7 +26,11 @@ import AppKit
         if let navigationStart {
             emit(detailed ? "metadata_ms" : "firstpaint_ms", since: navigationStart)
         } else if !detailed {
-            if !didReportLaunch, let processStart = Self.processStart() { emit("launch_ms", since: processStart) }
+            if !didReportLaunch, let processStart = Self.processStart() {
+                emit("launch_ms", since: processStart)
+                // Which folder, so that a restore that did not happen is not measured as one.
+                emit("title=\(window.title)")
+            }
             didReportLaunch = true
         } else {
             navigateLater()

@@ -85,17 +85,15 @@ import os
         if history.current != previous { reload() }
     }
 
-    /// Lists the folder a relaunch starts in, once it is known what became of it. Nothing if
-    /// the user has gone elsewhere meanwhile.
-    func resume(_ resolution: WindowState.Resolution, of saved: URL) {
-        guard history.current.lexicalPath == saved.lexicalPath else { return }
-        switch resolution {
-        case .saved: break
-        case .moved(let url): history.relocate(from: saved, to: url)
-        case .fallback(let url): history.replaceCurrent(url)
-        }
-        onChange?()
-        reload()
+    /// The first load of a relaunch. The listing follows the resolution off the main thread, so
+    /// that it starts as early as any other. `resolved` is told before anything is shown. Going
+    /// elsewhere meanwhile drops both.
+    func resume(
+        _ resolving: Task<WindowState.Resolution, Never>,
+        resolved: @escaping (WindowState.Resolution) -> Void
+    ) {
+        watchCurrentFolder()
+        load(after: resolving, resolved: resolved)
     }
 
     /// Shows the folder containing `file`, with the file selected.
@@ -145,25 +143,30 @@ import os
 
     /// Lists the current folder off the main thread in two concurrent passes: names, so the folder
     /// paints quickly, and the same entries with their metadata. They are applied in that order.
-    private func load() {
+    private func load(
+        after resolving: Task<WindowState.Resolution, Never>? = nil,
+        resolved: ((WindowState.Resolution) -> Void)? = nil
+    ) {
         listings.forEach { $0.cancel() }
         hasChanged = false
         generation += 1
         let generation = generation
-        let folder = history.current
+        let current = history.current
         let showHidden = showHidden
         let sort = sort
         // A folder already on screen keeps its metadata until the new listing is complete.
-        let namesFirst = folder != listedFolder
+        let namesFirst = current != listedFolder
 
         // Detached, so the listing starts even while the main thread is busy, as during launch.
         let names = namesFirst ? Task.detached(priority: .userInitiated) {
-            await Self.list(folder, showHidden: showHidden, sort: sort, detailed: false)
+            let folder = await resolving?.value.folder(saved: current) ?? current
+            return await Self.list(folder, showHidden: showHidden, sort: sort, detailed: false)
         } : nil
         // What is shown in the end must be read with the watcher running, so that no change is
         // missed. The names need not wait for it.
         let full = Task.detached(priority: .userInitiated) { [watcher] in
             await watcher?.started()
+            let folder = await resolving?.value.folder(saved: current) ?? current
             return await Self.list(folder, showHidden: showHidden, sort: sort, detailed: true)
         }
 
@@ -177,6 +180,15 @@ import os
                     if hasChanged { load() }
                 }
             }
+            var folder = current
+            if let resolving {
+                let resolution = await resolving.value
+                guard generation == self.generation else { return }
+                folder = resolution.folder(saved: current)
+                follow(resolution, from: current)
+                resolved?(resolution)
+                onChange?()
+            }
             if let names {
                 let listed = await names.value
                 guard await apply(listed, of: folder, detailed: false, sortedBy: sort, generation: generation) else {
@@ -188,6 +200,18 @@ import os
             guard await apply(listed, of: folder, detailed: true, sortedBy: sort, generation: generation) else { return }
             onListed?(true)
         }
+    }
+
+    private func follow(_ resolution: WindowState.Resolution, from saved: URL) {
+        switch resolution {
+        case .saved: return
+        case .moved(let url): history.relocate(from: saved, to: url)
+        case .fallback(let url): history.replaceCurrent(url)
+        }
+        // The watcher is on the folder that has gone. The listing was read without one on the new
+        // folder, so read it once more.
+        watchCurrentFolder()
+        hasChanged = true
     }
 
     func open(_ item: FileItem) {

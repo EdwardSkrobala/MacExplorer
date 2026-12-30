@@ -75,10 +75,37 @@ import Testing
         #expect(url.lastPathComponent == "new")
     }
 
+    @Test func upToFiveHundredSelectedAreKeptAndBeyondThatOnlyTheFirst() {
+        let name = { (index: Int) in "/a/\(index)" }
+        #expect(WindowState.selectionToStore(0..<0, path: name) == [])
+        #expect(WindowState.selectionToStore(0..<500, path: name).count == 500)
+        #expect(WindowState.selectionToStore(7..<508, path: name) == ["/a/7"])
+        #expect(WindowState.selectionToStore(IndexSet(0..<50_000), path: name) == ["/a/0"])
+    }
+
     @Test func relocatingRewritesEverythingInTheFolder() {
         var state = sample
         state.relocate(from: folder("/a/b"), to: folder("/z"))
         #expect(state.path == "/z" && state.recent == ["/z", "/a"])
         #expect(state.selection == ["/z/x"] && state.scroll?.path == "/z/w")
+    }
+}
+
+/// The state is encoded on the main thread, which the cap on the selection keeps cheap.
+@Suite(.serialized) struct WindowStatePerformanceTests {
+    @Test func theLargestStateEncodesAndDecodesQuickly() {
+        let long = "/Users/someone/" + String(repeating: "folder with a long name/", count: 6)
+        let paths = (0..<WindowState.selectionLimit).map { "\(long)item \($0)" }
+        let history = Array(paths.prefix(50))
+        let state = WindowState(
+            path: long, bookmark: Data(count: 2000), back: history, forward: history,
+            recent: Array(paths.prefix(10)), selection: paths, scroll: .init(path: long, offset: 1)
+        )
+        var data = Data()
+        let encoding = ContinuousClock().measure { data = WindowState.encode([state]) }
+        let decoding = ContinuousClock().measure { _ = WindowState.decode(data) }
+        print("windowState: \(data.count) bytes, encode \(encoding), decode \(decoding)")
+        #expect(encoding < .milliseconds(10))
+        #expect(decoding < .milliseconds(10))
     }
 }

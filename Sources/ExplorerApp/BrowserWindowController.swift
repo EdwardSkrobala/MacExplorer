@@ -87,21 +87,17 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         fileTable.restore(saved)
         let home = URL.homeDirectory
         // Detached, so that it starts while the main thread is still busy launching.
-        let resolution = Task.detached(priority: .userInitiated) {
+        let resolving = Task.detached(priority: .userInitiated) {
             WindowState.resolveFolder(path: saved.path, bookmark: saved.bookmark, home: home)
         }
-        Task {
-            let resolution = await resolution.value
-            let folder = URL(filePath: saved.path, directoryHint: .isDirectory)
-            guard state.history.current.lexicalPath == folder.lexicalPath else { return }
+        state.resume(resolving) { [weak self] resolution in
             var place: WindowState? = saved
             switch resolution {
             case .saved: break
-            case .moved(let url): place?.relocate(from: folder, to: url)
+            case .moved(let url): place?.relocate(from: URL(filePath: saved.path, directoryHint: .isDirectory), to: url)
             case .fallback: place = nil
             }
-            fileTable.restore(place)
-            state.resume(resolution, of: folder)
+            self?.fileTable.restore(place)
         }
     }
 
