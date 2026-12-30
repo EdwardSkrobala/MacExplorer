@@ -164,7 +164,8 @@ import Testing
         defer { state.stopWatching() }
         state.reload()
         state.navigate(to: second)
-        #expect(try await eventually { state.listedFolder == second })
+        // The metadata pass too, or it would count as a change.
+        #expect(try await eventually { state.listedFolder == second && state.isDetailed })
         let revision = state.revision
 
         try Data().write(to: first.appending(path: "old"))

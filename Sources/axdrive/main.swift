@@ -162,6 +162,11 @@ struct Runner {
         try waitUntilActive()
     }
 
+    /// Focus lost since the launch would send keys and clicks elsewhere.
+    func stayActive() throws {
+        if !client.isActive { try activate() }
+    }
+
     /// Where on screen `target` is, once it is there.
     private func point(of target: Target, timeoutMs: Int) throws -> CGPoint {
         var point: CGPoint?
@@ -186,6 +191,7 @@ struct Runner {
 
     /// The mouse is the real one: it must not click into anything but the app under test.
     private func checkMouse(at points: CGPoint...) throws {
+        try stayActive()
         for point in points {
             try eventually(5000) { _ in
                 let owner = AXClient.owner(at: point)
@@ -224,6 +230,7 @@ struct Runner {
                 return count == expected ? nil : "\(id) has \(count.map(String.init) ?? "no") rows, expected \(expected)"
             }
         case .key(let name, let mods):
+            try stayActive()
             try keys.press(name, mods: mods)
             settle()
         case .click(let id):
@@ -249,6 +256,7 @@ struct Runner {
                 return "\(id) is still shown"
             }
         case .type(let text):
+            try stayActive()
             try keys.type(text)
             settle()
         case .assertValue(let id, let matcher):
@@ -409,6 +417,7 @@ func run(scenarioFile: URL, app: URL, fixtures: URL) -> Bool {
                 try runner.perform(step)
                 continue
             }
+            try runner.stayActive()
             try runner.keys.press("q", mods: ["command"])
             try eventually(5000) { _ in process.isRunning ? "the app did not quit" : nil }
             process = try Runner.launch(app, arguments: [], env: env)

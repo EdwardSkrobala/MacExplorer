@@ -23,8 +23,13 @@ private final class GestureTableView: NSTableView {
         onSelectionGesture?()
     }
 
-    /// The up and down arrows, and typing, which selects by name.
+    /// The up and down arrows, typing, which selects by name, and Command-A, which comes here
+    /// when the Edit menu has not taken it.
     private static func selects(_ event: NSEvent) -> Bool {
+        if event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command,
+           event.charactersIgnoringModifiers?.lowercased() == "a" {
+            return true
+        }
         guard event.modifierFlags.isDisjoint(with: [.command, .control]) else { return false }
         if let key = event.specialKey { return key == .upArrow || key == .downArrow }
         guard let first = event.characters?.unicodeScalars.first else { return false }
