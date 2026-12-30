@@ -6,6 +6,14 @@ extension URL {
     public var lexicalPath: String {
         PathParser.lexicallyNormalized(absoluteURL.path(percentEncoded: false))
     }
+
+    /// Where this is after the folder `old` has moved to `new`; nil if it is not `old` or inside it.
+    /// By text alone. "/" never moves.
+    public func relocated(from old: URL, to new: URL) -> URL? {
+        let path = lexicalPath, from = old.lexicalPath
+        guard from != "/", path == from || path.hasPrefix(from + "/") else { return nil }
+        return URL(filePath: new.lexicalPath + path.dropFirst(from.count), directoryHint: .isDirectory)
+    }
 }
 
 /// Back/forward/recent state of one tab. URLs are compared by lexical path.
@@ -59,6 +67,15 @@ public struct NavigationHistory: Sendable {
     public static func parent(of url: URL) -> URL? {
         let path = url.lexicalPath
         return path == "/" ? nil : URL(filePath: path, directoryHint: .isDirectory).deletingLastPathComponent()
+    }
+
+    /// Rewrites every folder that was in `old`, which has moved to `new`.
+    public mutating func relocate(from old: URL, to new: URL) {
+        func moved(_ url: URL) -> URL { url.relocated(from: old, to: new) ?? url }
+        current = moved(current)
+        recent = recent.map(moved)
+        backStack = backStack.map(moved)
+        forwardStack = forwardStack.map(moved)
     }
 
     private mutating func show(_ url: URL) {

@@ -5,14 +5,19 @@ import Foundation
 @MainActor final class SelectionSizer {
     var onChange: ((String) -> Void)?
     private var selected: Set<FileItem> = []
+    /// False if the shown text leaves out the size of a folder.
+    private var isComplete = true
     /// The one running sum; a new selection cancels it.
     private var task: Task<Void, Never>?
 
-    func show(_ items: [FileItem]) {
+    /// Folders are only added up for a selection the user made; otherwise navigating alone would
+    /// read whole trees, and could raise privacy prompts.
+    func show(_ items: [FileItem], isUsers: Bool) {
         // The same items again, as after a re-sort, keep the sum that is shown or under way.
         let new = Set(items)
-        guard new != selected else { return }
+        guard new != selected || (isUsers && !isComplete) else { return }
         selected = new
+        isComplete = true
         cancel()
 
         guard !items.isEmpty else {
@@ -28,6 +33,16 @@ import Foundation
             publish(Formatters.size(bytes: sizes.reduce(0, +)))
             return
         }
+        guard isUsers else {
+            isComplete = false
+            // The files alone; nothing, not even zero, if no size is known.
+            if sizes.isEmpty {
+                onChange?(count)
+            } else {
+                publish(Formatters.size(bytes: sizes.reduce(0, +)))
+            }
+            return
+        }
         publish("Calculating…")
         let urls = items.map(\.url)
         task = Task {
@@ -35,11 +50,6 @@ import Foundation
             guard let total = try? await SizeCalculator.totalSize(of: urls), !Task.isCancelled else { return }
             publish(Formatters.size(bytes: total))
         }
-    }
-
-    /// Makes the next `show` add up again, even for the same items.
-    func forget() {
-        selected = []
     }
 
     func cancel() {

@@ -14,6 +14,8 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
     var confirmOpen: (_ count: Int, _ proceed: @escaping () -> Void) -> Void = { _, proceed in proceed() }
     /// Told the selected items whenever they, or what is known about them, may have changed.
     var onSelectionChange: (([FileItem]) -> Void)?
+    /// True if the user made the selection, rather than a navigation or a reload.
+    private(set) var isSelectionUsers = false
     /// True while `update` is changing the rows, during which the selection is in between.
     private var isUpdating = false
     /// More than this at once is confirmed first.
@@ -122,9 +124,11 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
                 columnIndexes: IndexSet(table.tableColumns.indices)
             )
         } else if isNewFolder {
+            isSelectionUsers = false
             table.reloadData()
             selectDefaultRow()
         } else {
+            isSelectionUsers = false
             let origin = scroll.contentView.bounds.origin
             table.reloadData()
             let rows = items.indices.filter { selected.contains(items[$0].url) }
@@ -146,7 +150,9 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
     }
 
     func tableViewSelectionDidChange(_ notification: Notification) {
-        if !isUpdating { reportSelection() }
+        guard !isUpdating else { return }
+        isSelectionUsers = true
+        reportSelection()
     }
 
     /// Focus goes to a newly listed table, and never stays on a hidden one.
@@ -171,7 +177,12 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
     }
 
     private func select(row: Int) {
+        let wasUpdating = isUpdating
+        isUpdating = true
         table.selectRowIndexes([row], byExtendingSelection: false)
+        isUpdating = wasUpdating
+        isSelectionUsers = false
+        if !isUpdating { reportSelection() }
         table.scrollRowToVisible(row)
     }
 

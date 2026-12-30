@@ -11,6 +11,31 @@ private func path(_ url: URL?) -> String? {
 }
 
 @Suite struct NavigationHistoryTests {
+    @Test func relocatedFollowsOnlyWhatIsInside() {
+        let old = folder("/Volumes/USB"), new = folder("/Volumes/USB2")
+        #expect(path(folder("/Volumes/USB").relocated(from: old, to: new)) == "/Volumes/USB2")
+        #expect(path(folder("/Volumes/USB/a/b c").relocated(from: old, to: new)) == "/Volumes/USB2/a/b c")
+        #expect(folder("/Volumes/USBx").relocated(from: old, to: new) == nil)
+        #expect(folder("/Volumes").relocated(from: old, to: new) == nil)
+        #expect(folder("/Users").relocated(from: folder("/"), to: new) == nil)
+    }
+
+    @Test func relocateRewritesCurrentBackAndForward() {
+        var history = NavigationHistory(start: folder("/Volumes/USB"))
+        history.visit(folder("/Volumes/USB/docs"))
+        history.visit(folder("/tmp"))
+        _ = history.goBack()
+
+        history.relocate(from: folder("/Volumes/USB"), to: folder("/Volumes/New"))
+
+        #expect(path(history.current) == "/Volumes/New/docs")
+        #expect(history.recent.map { path($0) }.contains("/Volumes/New"))
+        #expect(!history.recent.contains { $0.path.hasPrefix("/Volumes/USB") })
+        #expect(path(history.goBack()) == "/Volumes/New")
+        _ = history.goForward()
+        #expect(path(history.goForward()) == "/tmp")
+    }
+
     @Test func visitThenBackForward() {
         var history = NavigationHistory(start: folder("/a"))
         #expect(!history.canGoBack)

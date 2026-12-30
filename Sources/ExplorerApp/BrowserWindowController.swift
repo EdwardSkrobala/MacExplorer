@@ -80,7 +80,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
 
     private func setUpStatusBar() {
         sizer.onChange = { [weak self] in self?.statusBar.showSelection($0) }
-        fileTable.onSelectionChange = { [weak self] in self?.sizer.show($0) }
+        fileTable.onSelectionChange = { [weak self] in
+            guard let self else { return }
+            sizer.show($0, isUsers: fileTable.isSelectionUsers)
+        }
+        // Before `onChange`, so the free space is read at the new path.
+        volumes.onRename = { [weak self] in self?.state.relocate(from: $0, to: $1) }
         volumes.onChange = { [weak self] _ in self?.statusBar.refreshFreeSpace() }
     }
 
@@ -119,8 +124,6 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             .openSelection: { [weak self] in self?.fileTable.openSelection() },
             .editAddress: { [weak self] in self?.addressBar.beginEditing() },
             .refresh: { [weak self] in
-                // What is deep inside a selected folder may have changed, so add it up again.
-                self?.sizer.forget()
                 self?.state.reload()
                 self?.statusBar.refreshFreeSpace()
             },

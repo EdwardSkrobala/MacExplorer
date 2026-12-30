@@ -1,0 +1,18 @@
+{
+  "name": "status-auto-selection",
+  "open": "$FIXTURES",
+  "steps": [
+    {"assertValue": {"id": "statusItems", "equals": "9 items"}},
+    {"assertValue": {"id": "statusSelection", "equals": "1 item selected"}},
+    {"key": "down"},
+    {"assertValue": {"id": "statusSelection", "equals": "1 item selected  Zero bytes"}},
+    {"key": "up"},
+    {"assertValue": {"id": "statusSelection", "equals": "1 item selected  5 bytes"}},
+    {"key": "return"},
+    {"assertValue": {"id": "statusItems", "equals": "1 item"}},
+    {"assertValue": {"id": "statusSelection", "equals": "1 item selected"}},
+    {"key": "up", "mods": ["command"]},
+    {"assertValue": {"id": "statusItems", "equals": "9 items"}},
+    {"assertValue": {"id": "statusSelection", "equals": "1 item selected"}}
+  ]
+}

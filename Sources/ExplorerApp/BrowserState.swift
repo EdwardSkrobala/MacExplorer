@@ -62,6 +62,15 @@ import os
     func goForward() { move { _ = $0.goForward() } }
     func goUp() { move { _ = $0.goUp() } }
 
+    /// Follows a volume to its new mount point, in the history too.
+    func relocate(from old: URL, to new: URL) {
+        let previous = history.current
+        history.relocate(from: old, to: new)
+        selectionHint = selectionHint.map { $0.relocated(from: old, to: new) ?? $0 }
+        onChange?()
+        if history.current != previous { reload() }
+    }
+
     /// Shows the folder containing `file`, with the file selected.
     func reveal(_ file: URL) {
         navigate(to: file.deletingLastPathComponent())
