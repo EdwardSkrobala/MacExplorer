@@ -8,7 +8,7 @@ public enum ListingError: Error, Equatable {
 }
 
 public enum DirectoryLister {
-    private static let nameKeys: Set<URLResourceKey> = [
+    static let nameKeys: Set<URLResourceKey> = [
         .hasHiddenExtensionKey, .isDirectoryKey, .isPackageKey, .isHiddenKey, .isSymbolicLinkKey,
     ]
     private static let allKeys = nameKeys.union([
@@ -26,10 +26,81 @@ public enum DirectoryLister {
     /// replace with a localized one.
     /// Touches the filesystem and blocks: never call on the main thread.
     public static func listNames(_ folder: URL, showHidden: Bool) throws(ListingError) -> [FileItem] {
-        try list(folder, showHidden: showHidden, keys: nameKeys)
+        // Foundation is the fallback, and words the errors.
+        if let items = bulkNames(folder, showHidden: showHidden) { return items }
+        return try list(folder, showHidden: showHidden, keys: nameKeys)
     }
 
-    private static func list(
+    // Bits of the Finder flags, which `<sys/attr.h>` returns as part of the Finder info.
+    private static let finderExtensionHidden: UInt16 = 0x0010
+    private static let finderHasBundle: UInt16 = 0x2000
+    private static let finderInvisible: UInt16 = 0x4000
+
+    /// The names listing, read with `getattrlistbulk`, which returns many entries per system call.
+    /// Entries that a name, type and flags do not describe go through `item(for:)`.
+    /// Nil if the directory cannot be read this way.
+    static func bulkNames(_ folder: URL, showHidden: Bool) -> [FileItem]? {
+        let resolved = folder.resolvingSymlinksInPath()
+        let descriptor = open(resolved.path(percentEncoded: false), O_RDONLY | O_DIRECTORY)
+        guard descriptor >= 0 else { return nil }
+        defer { close(descriptor) }
+
+        let wanted = attrgroup_t(ATTR_CMN_NAME) | attrgroup_t(ATTR_CMN_OBJTYPE)
+            | attrgroup_t(ATTR_CMN_FNDRINFO) | attrgroup_t(ATTR_CMN_FLAGS)
+        var request = attrlist()
+        request.bitmapcount = u_short(ATTR_BIT_MAP_COUNT)
+        request.commonattr = attrgroup_t(ATTR_CMN_RETURNED_ATTRS) | wanted
+        let size = 256 * 1024
+        let buffer = UnsafeMutableRawPointer.allocate(byteCount: size, alignment: 8)
+        defer { buffer.deallocate() }
+
+        var items: [FileItem] = []
+        while true {
+            let count = getattrlistbulk(descriptor, &request, buffer, size, 0)
+            if count == 0 { return items }
+            if count < 0 { return nil }
+            var entry = buffer
+            for _ in 0..<count {
+                // Length, the attributes returned, then those in the order of their bits.
+                var field = entry + MemoryLayout<UInt32>.size
+                let returned = field.loadUnaligned(as: attribute_set_t.self)
+                guard returned.commonattr & wanted == wanted else { return nil }
+                field += MemoryLayout<attribute_set_t>.size
+                let reference = field.loadUnaligned(as: attrreference_t.self)
+                let name = String(
+                    cString: (field + Int(reference.attr_dataoffset)).assumingMemoryBound(to: CChar.self)
+                )
+                field += MemoryLayout<attrreference_t>.size
+                let type = field.loadUnaligned(as: fsobj_type_t.self)
+                field += MemoryLayout<fsobj_type_t>.size
+                // Big-endian, 8 bytes into the Finder info, for files and folders alike.
+                let finderFlags = UInt16(bigEndian: (field + 8).loadUnaligned(as: UInt16.self))
+                field += 32
+                let flags = field.loadUnaligned(as: UInt32.self)
+                entry += Int(entry.loadUnaligned(as: UInt32.self))
+
+                let isHidden = name.hasPrefix(".") || flags & UInt32(UF_HIDDEN) != 0
+                    || finderFlags & finderInvisible != 0
+                if isHidden, !showHidden { continue }
+                let isDirectory = type == VDIR.rawValue
+                // Symlinks, possible packages and hidden extensions need a closer look.
+                if type == VLNK.rawValue || finderFlags & finderExtensionHidden != 0
+                    || (isDirectory && (name.contains(".") || finderFlags & finderHasBundle != 0)) {
+                    items.append(item(for: resolved.appending(path: name), in: folder, keys: nameKeys))
+                    continue
+                }
+                items.append(FileItem(
+                    url: folder.appending(path: name, directoryHint: isDirectory ? .isDirectory : .notDirectory),
+                    name: name.replacingOccurrences(of: ":", with: "/"),
+                    isDirectory: isDirectory, isPackage: false, isHidden: isHidden,
+                    isSymlink: false, isBrokenSymlink: false,
+                    size: nil, dateModified: nil, dateCreated: nil, kind: isDirectory ? "Folder" : ""
+                ))
+            }
+        }
+    }
+
+    static func list(
         _ folder: URL, showHidden: Bool, keys: Set<URLResourceKey>
     ) throws(ListingError) -> [FileItem] {
         let contents: [URL]

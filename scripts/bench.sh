@@ -28,36 +28,34 @@ trap quit EXIT
 # value <log> <name>: the number or word after "BENCH <name>=".
 value() { sed -n "s/^BENCH $2=//p" "$1" | head -n 1; }
 
-# launch <folder> <log>: starts the app and waits for its metadata pass.
+# launch <log>: starts the app on the small folder; it then navigates to the big one. Waits for
+# that folder's metadata pass.
 launch() {
-    rm -f "$2"
-    open -n --env EXPLORER_BENCH=1 --env EXPLORER_UI_TEST=1 --stderr "$PWD/$2" "$APP" --args --open "$1"
-    for _ in $(seq 200); do
-        if [ -f "$2" ]; then
-            PID=$(value "$2" pid)
-            [ -z "$(value "$2" error)" ] || die "$(value "$2" error) (see $2)"
-            [ -z "$(value "$2" metadata_ms)" ] || return 0
+    rm -f "$1"
+    open -n --env EXPLORER_BENCH=1 --env EXPLORER_BENCH_NAV="$BIG" --env EXPLORER_UI_TEST=1 \
+        --stderr "$PWD/$1" "$APP" --args --open "$SMALL"
+    for _ in $(seq 300); do
+        if [ -f "$1" ]; then
+            PID=$(value "$1" pid)
+            [ -z "$(value "$1" error)" ] || die "$(value "$1" error) (see $1)"
+            [ -z "$(value "$1" metadata_ms)" ] || return 0
         fi
         sleep 0.05
     done
-    die "no timings within 10 s; did the window show? (see $2)"
+    die "no timings within 15 s; did the window show? (see $1)"
 }
 
 median() { printf '%s\n' "$@" | sort -n | awk '{ v[NR] = $1 } END { print v[int((NR + 1) / 2)] }'; }
 
 launches=()
-for run in $(seq "$RUNS"); do
-    launch "$SMALL" "$OUT/launch-$run.log"
-    launches+=("$(value "$OUT/launch-$run.log" launch_ms)")
-    quit
-done
-
 paints=()
 metadata=()
 for run in $(seq "$RUNS"); do
-    launch "$BIG" "$OUT/big-$run.log"
-    paints+=("$(value "$OUT/big-$run.log" firstpaint_ms)")
-    metadata+=("$(value "$OUT/big-$run.log" metadata_ms)")
+    log="$OUT/run-$run.log"
+    launch "$log"
+    launches+=("$(value "$log" launch_ms)")
+    paints+=("$(value "$log" firstpaint_ms)")
+    metadata+=("$(value "$log" metadata_ms)")
     # The last one stays up, to have its memory measured.
     if [ "$run" -lt "$RUNS" ]; then quit; fi
 done

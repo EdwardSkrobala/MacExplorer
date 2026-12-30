@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-import ExplorerCore
+@testable import ExplorerCore
 
 extension Tag {
     @Tag static var slow: Self
@@ -169,6 +169,66 @@ private func items(in folder: URL, showHidden: Bool = false) throws -> [String: 
                 #expect(item.dateCreated == nil)
                 #expect(item.kind == (item.isDirectory ? "Folder" : ""))
             }
+        }
+    }
+
+    /// The names pass reads the directory itself; Foundation's listing of the same keys is the
+    /// reference for what it must produce.
+    @Test func listNamesMatchesFoundation() throws {
+        let tmp = try TempDir()
+        defer { tmp.remove() }
+        try tmp.dir("folder")
+        try tmp.dir("dotted.folder")
+        try tmp.dir(".hiddenFolder")
+        try tmp.dir("Foo.app")
+        try tmp.file("plain.txt", bytes: 3)
+        try tmp.file("noextension")
+        try tmp.file(".dotfile")
+        for name in ["e\u{301}cole", "🙂 emoji.txt", "a:b", String(repeating: "a", count: 255)] {
+            try tmp.file(name)
+        }
+        for name in ["flagged.txt", "flaggedFolder"] {
+            let url = name.hasSuffix(".txt") ? try tmp.file(name) : try tmp.dir(name)
+            #expect(chflags(url.path(percentEncoded: false), UInt32(UF_HIDDEN)) == 0)
+        }
+        var hiddenExtension = try tmp.file("extensionless.txt")
+        var values = URLResourceValues()
+        values.hasHiddenExtension = true
+        try hiddenExtension.setResourceValues(values)
+        try tmp.symlink("link-to-folder", to: "folder")
+        try tmp.symlink("link-to-file", to: "plain.txt")
+        try tmp.symlink("broken", to: "nowhere")
+        let link = try tmp.symlink("listed-through", to: ".")
+        let sort = FileSortDescriptor.default
+
+        for folder in [tmp.url, link] {
+            for showHidden in [false, true] {
+                let expected = try DirectoryLister.list(folder, showHidden: showHidden, keys: DirectoryLister.nameKeys)
+                // Not through `listNames`, which would hide a failure behind its fallback.
+                let found = try #require(DirectoryLister.bulkNames(folder, showHidden: showHidden))
+
+                #expect(found.count == expected.count)
+                #expect(Set(found) == Set(expected))
+                #expect(found.sorted(by: sort).map(\.url) == expected.sorted(by: sort).map(\.url))
+                #expect(found.contains { $0.name == "flagged.txt" } == showHidden)
+            }
+        }
+    }
+
+    @Test func listNamesThrowsForFileAndUnreadableFolder() throws {
+        let tmp = try TempDir()
+        defer { tmp.remove() }
+        let file = try tmp.file("plain.txt")
+        let locked = try tmp.dir("Locked")
+        let path = locked.path(percentEncoded: false)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: path) }
+
+        #expect(throws: ListingError.notADirectory(file)) {
+            try DirectoryLister.listNames(file, showHidden: false)
+        }
+        #expect(throws: ListingError.accessDenied(locked)) {
+            try DirectoryLister.listNames(locked, showHidden: false)
         }
     }
 

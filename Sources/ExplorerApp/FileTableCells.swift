@@ -1,27 +1,37 @@
 import AppKit
 import ExplorerCore
 
-/// A single line of text, vertically centred.
+/// A single line of text, vertically centred. Laid out by frames: Auto Layout in every cell
+/// costs too much of the time to first paint.
 class TextCellView: NSTableCellView {
+    private static let labelHeight = NSTextField(labelWithString: "Ag").fittingSize.height
+
     fileprivate let label = NSTextField(labelWithString: "")
+    private let leading: CGFloat
 
     init(identifier: NSUserInterfaceItemIdentifier, leading: CGFloat = 2) {
+        self.leading = leading
         super.init(frame: .zero)
         self.identifier = identifier
         label.lineBreakMode = .byTruncatingTail
-        label.translatesAutoresizingMaskIntoConstraints = false
         addSubview(label)
         textField = label
-        NSLayoutConstraint.activate([
-            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: leading),
-            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -2),
-            label.centerYAnchor.constraint(equalTo: centerYAnchor),
-        ])
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) is not supported")
+    }
+
+    override func resizeSubviews(withOldSize oldSize: NSSize) {
+        super.resizeSubviews(withOldSize: oldSize)
+        // The text itself goes where asked; a label's frame is a little wider than that.
+        let text = centred(x: leading, width: bounds.width - leading - 2, height: Self.labelHeight)
+        label.frame = label.frame(forAlignmentRect: text)
+    }
+
+    fileprivate func centred(x: CGFloat, width: CGFloat, height: CGFloat) -> NSRect {
+        NSRect(x: x, y: ((bounds.height - height) / 2).rounded(), width: max(0, width), height: height)
     }
 }
 
@@ -33,20 +43,18 @@ final class NameCellView: TextCellView {
     init(identifier: NSUserInterfaceItemIdentifier) {
         super.init(identifier: identifier, leading: 24)
         icon.imageScaling = .scaleProportionallyUpOrDown
-        icon.translatesAutoresizingMaskIntoConstraints = false
         addSubview(icon)
         imageView = icon
-        NSLayoutConstraint.activate([
-            icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
-            icon.centerYAnchor.constraint(equalTo: centerYAnchor),
-            icon.widthAnchor.constraint(equalToConstant: 16),
-            icon.heightAnchor.constraint(equalToConstant: 16),
-        ])
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) is not supported")
+    }
+
+    override func resizeSubviews(withOldSize oldSize: NSSize) {
+        super.resizeSubviews(withOldSize: oldSize)
+        icon.frame = centred(x: 2, width: 16, height: 16)
     }
 
     func configure(_ item: FileItem, icons: IconCache) {

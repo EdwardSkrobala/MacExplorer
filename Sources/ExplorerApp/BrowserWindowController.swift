@@ -40,6 +40,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         state.onBrokenLink = { [weak self] in self?.showBrokenLinkAlert() }
         setUpCommands()
         if let bench = BenchProbe() {
+            bench.navigate = { [weak state] in state?.navigate(to: $0) }
             state.onListed = { [weak window] detailed in
                 if let window { bench.listed(detailed: detailed, in: window) }
             }

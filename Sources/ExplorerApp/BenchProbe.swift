@@ -2,8 +2,14 @@ import AppKit
 
 /// Timing lines for `make bench`, on stderr. Exists only when `EXPLORER_BENCH=1`.
 @MainActor final class BenchProbe {
-    /// When the folder the window opens with began to load.
-    private let loadStart = Date()
+    /// Goes to another folder, as a user of the running app would.
+    var navigate: ((URL) -> Void)?
+
+    /// The folder to measure, opened once the launch has settled.
+    private let target = ProcessInfo.processInfo.environment["EXPLORER_BENCH_NAV"]
+    /// When the navigation to `target` was asked for.
+    private var navigationStart: Date?
+    private var didReportLaunch = false
 
     init?() {
         guard ProcessInfo.processInfo.environment["EXPLORER_BENCH"] == "1" else { return nil }
@@ -17,11 +23,21 @@ import AppKit
         window.layoutIfNeeded()
         window.displayIfNeeded()
         CATransaction.flush()
-        if detailed {
-            emit("metadata_ms", since: loadStart)
+        if let navigationStart {
+            emit(detailed ? "metadata_ms" : "firstpaint_ms", since: navigationStart)
+        } else if !detailed {
+            if !didReportLaunch, let processStart = Self.processStart() { emit("launch_ms", since: processStart) }
+            didReportLaunch = true
         } else {
-            if let processStart = Self.processStart() { emit("launch_ms", since: processStart) }
-            emit("firstpaint_ms", since: loadStart)
+            navigateLater()
+        }
+    }
+
+    private func navigateLater() {
+        guard let target else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [self] in
+            navigationStart = Date()
+            navigate?(URL(filePath: target, directoryHint: .isDirectory))
         }
     }
 

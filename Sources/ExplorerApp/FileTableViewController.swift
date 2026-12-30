@@ -14,6 +14,7 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
     /// What the table shows; `state` may be ahead of it until `update()`.
     private var items: [FileItem] = []
     private var folder: URL?
+    private var revision: Int?
 
     init(state: BrowserState) {
         self.state = state
@@ -87,6 +88,9 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
     /// Brings the table in line with `state`, keeping selection and scroll within a folder.
     func update() {
         guard let listed = state.listedFolder else { return }
+        // `state` also reports changes that leave the listing alone, such as leaving a folder.
+        guard listed != folder || state.revision != revision else { return }
+        revision = state.revision
         let isNewFolder = listed != folder
         let selected = Set(table.selectedRowIndexes.map { items[$0].url })
         let oldURLs = items.map(\.url)

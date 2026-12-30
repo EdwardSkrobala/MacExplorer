@@ -41,7 +41,7 @@ import ExplorerCore
     /// Bumped by every load, so a slow one cannot overwrite a newer one.
     private var generation = 0
     /// Bumped whenever `items` is replaced, so a slow re-sort cannot bring back old ones.
-    private var revision = 0
+    private(set) var revision = 0
 
     init(start: URL, persists: Bool) {
         history = NavigationHistory(start: start)
@@ -75,14 +75,20 @@ import ExplorerCore
         // A folder already on screen keeps its metadata until the new listing is complete.
         let namesFirst = folder != listedFolder
 
+        // Detached, so the listing starts even while the main thread is busy, as during launch.
+        let names = namesFirst ? Task.detached(priority: .userInitiated) {
+            await Self.list(folder, showHidden: showHidden, sort: sort, detailed: false)
+        } : nil
+        let full = Task.detached(priority: .userInitiated) {
+            await Self.list(folder, showHidden: showHidden, sort: sort, detailed: true)
+        }
+
         Task {
-            async let full = Self.list(folder, showHidden: showHidden, sort: sort, detailed: true)
-            if namesFirst {
-                async let names = Self.list(folder, showHidden: showHidden, sort: sort, detailed: false)
-                guard await apply(await names, of: folder, sortedBy: sort, generation: generation) else { return }
+            if let names {
+                guard await apply(await names.value, of: folder, sortedBy: sort, generation: generation) else { return }
                 onListed?(false)
             }
-            guard await apply(await full, of: folder, sortedBy: sort, generation: generation) else { return }
+            guard await apply(await full.value, of: folder, sortedBy: sort, generation: generation) else { return }
             onListed?(true)
         }
     }
