@@ -66,8 +66,13 @@ private func names(_ items: [FileItem], _ key: SortKey, ascending: Bool = true, 
             item("old", modified: 100), item("none"), item("new", modified: 200),
             item("dir", folder: true),
         ]
-        // Folders stay on top. Nil sorts as the largest value, so descending puts it
-        // first among files (ascending puts it last).
-        #expect(names(items, .dateModified, ascending: false) == ["dir", "none", "new", "old"])
+        // Folders stay on top. Like Finder, nil sorts last in both directions.
+        #expect(names(items, .dateModified, ascending: false) == ["dir", "new", "old", "none"])
+    }
+
+    @Test func nilSizeLastInBothDirections() {
+        let items = [item("small", size: 1), item("none"), item("big", size: 100)]
+        #expect(names(items, .size) == ["small", "big", "none"])
+        #expect(names(items, .size, ascending: false) == ["big", "small", "none"])
     }
 }

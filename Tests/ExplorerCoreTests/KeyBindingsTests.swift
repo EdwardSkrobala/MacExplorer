@@ -50,6 +50,43 @@ private let specDefaults: [(KeyChord, Command)] = [
         #expect(bindings == KeyBindings.defaults)
     }
 
+    @Test func decodingSkipsUnknownCommands() throws {
+        let bindings = try decode(["launchRockets": [["key": "x", "modifiers": 1]], "goUp": [["key": "u", "modifiers": 1]]])
+
+        #expect(bindings.chords(for: .goUp) == [chord("u", .command)])
+        #expect(bindings.command(for: chord("x", .command)) == nil)
+    }
+
+    @Test func decodingFillsMissingCommandsWithDefaults() throws {
+        let bindings = try decode(["goUp": [], "refresh": [["key": "f2", "modifiers": 0]]])
+
+        #expect(bindings.chords(for: .goUp) == [])
+        #expect(bindings.chords(for: .refresh) == [chord("f2")])
+        #expect(bindings.chords(for: .goBack) == KeyBindings.defaults.chords(for: .goBack))
+        #expect(bindings.chords(for: .openSelection) == KeyBindings.defaults.chords(for: .openSelection))
+    }
+
+    @Test func decodingGivesEachChordToTheFirstCommand() throws {
+        let x: [String: Any] = ["key": "x", "modifiers": 0]
+        let bindings = try decode(["refresh": [x], "goForward": [x, x]])
+
+        #expect(bindings.chords(for: .goForward) == [chord("x")])
+        #expect(bindings.chords(for: .refresh) == [])
+    }
+
+    @Test func setDedupesItsInput() {
+        var bindings = KeyBindings.defaults
+
+        _ = bindings.set([chord("x"), chord("y"), chord("X")], for: .goUp)
+
+        #expect(bindings.chords(for: .goUp) == [chord("x"), chord("y")])
+    }
+
+    private func decode(_ chords: [String: Any]) throws -> KeyBindings {
+        let data = try JSONSerialization.data(withJSONObject: ["chords": chords])
+        return try JSONDecoder().decode(KeyBindings.self, from: data)
+    }
+
     @Test func codableRoundTrip() throws {
         var bindings = KeyBindings.defaults
         _ = bindings.set([chord("delete"), chord("delete", [.command, .shift, .control])], for: .goBack)

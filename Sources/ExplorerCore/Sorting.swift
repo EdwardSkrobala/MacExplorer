@@ -24,11 +24,15 @@ extension Array where Element == FileItem {
             // Folders stay on top in both directions.
             if d.foldersFirst, a.isDirectory != b.isDirectory { return a.isDirectory }
 
+            // Like Finder, a missing size or date sorts last in both directions.
+            if d.key == .dateModified, (a.dateModified == nil) != (b.dateModified == nil) { return b.dateModified == nil }
+            if d.key == .size, (a.size == nil) != (b.size == nil) { return b.size == nil }
+
             var order: ComparisonResult = switch d.key {
             case .name: .orderedSame
-            case .dateModified: compareNilLast(a.dateModified, b.dateModified)
+            case .dateModified: compareValues(a.dateModified, b.dateModified)
             case .kind: a.kind.localizedStandardCompare(b.kind)
-            case .size: compareNilLast(a.size, b.size)
+            case .size: compareValues(a.size, b.size)
             }
             if order == .orderedSame { order = a.name.localizedStandardCompare(b.name) }
             // Display names can collide (hidden extensions); keep the order stable across listings.
@@ -38,11 +42,8 @@ extension Array where Element == FileItem {
     }
 }
 
-private func compareNilLast<T: Comparable>(_ a: T?, _ b: T?) -> ComparisonResult {
-    switch (a, b) {
-    case let (a?, b?): a < b ? .orderedAscending : a > b ? .orderedDescending : .orderedSame
-    case (nil, nil): .orderedSame
-    case (nil, _): .orderedDescending
-    case (_, nil): .orderedAscending
-    }
+/// `.orderedSame` if either is nil; one-sided nils are handled before direction applies.
+private func compareValues<T: Comparable>(_ a: T?, _ b: T?) -> ComparisonResult {
+    guard let a, let b else { return .orderedSame }
+    return a < b ? .orderedAscending : a > b ? .orderedDescending : .orderedSame
 }

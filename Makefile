@@ -7,7 +7,9 @@ TEST_FLAGS := -Xswiftc -F -Xswiftc $(CLT_DEV)/Frameworks \
 	-Xlinker -rpath -Xlinker $(CLT_DEV)/usr/lib
 endif
 
+# Suites tagged `.slow` are named *PerformanceTests; they run alone so budgets don't flake.
 test:
-	swift test $(TEST_FLAGS)
+	swift test $(TEST_FLAGS) --skip PerformanceTests
+	swift test $(TEST_FLAGS) --filter PerformanceTests --no-parallel
 
 .PHONY: test

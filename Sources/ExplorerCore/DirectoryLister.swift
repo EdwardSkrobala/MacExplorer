@@ -13,7 +13,8 @@ public enum DirectoryLister {
         .fileSizeKey, .contentModificationDateKey, .creationDateKey, .localizedTypeDescriptionKey,
     ]
 
-    /// Lists `folder`, in no particular order. Blocking: never call on the main thread.
+    /// Lists `folder`, in no particular order.
+    /// Touches the filesystem and blocks: never call on the main thread.
     public static func list(_ folder: URL, showHidden: Bool) throws(ListingError) -> [FileItem] {
         let contents: [URL]
         do {

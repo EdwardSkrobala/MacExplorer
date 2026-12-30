@@ -6,19 +6,21 @@ public struct PathSegment: Sendable, Equatable {
     public let title: String
 }
 
-public enum PathResolution: Equatable {
+public enum PathResolution: Equatable, Sendable {
     case directory(URL), file(URL), invalid
 }
 
 public enum PathParser {
     /// Resolves typed address bar text. Packages are files.
+    /// `.` and `..` are resolved lexically, so `link/..` is the folder containing the link.
+    /// Touches the filesystem: never call on the main thread.
     public static func resolve(_ text: String, relativeTo base: URL) -> PathResolution {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return .invalid }
 
         let expanded = (trimmed as NSString).expandingTildeInPath
-        let url = (expanded.hasPrefix("/") ? URL(filePath: expanded) : base.appending(path: expanded))
-            .standardizedFileURL
+        let absolute = expanded.hasPrefix("/") ? expanded : base.path(percentEncoded: false) + "/" + expanded
+        let url = URL(filePath: lexicallyNormalized(absolute))
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) else {
             return .invalid
@@ -31,7 +33,21 @@ public enum PathParser {
             : .file(URL(filePath: url.path, directoryHint: .notDirectory))
     }
 
+    /// Removes `.`, `..` and repeated slashes from an absolute path without reading symlinks.
+    private static func lexicallyNormalized(_ path: String) -> String {
+        var components: [Substring] = []
+        for component in path.split(separator: "/") {
+            switch component {
+            case ".": break
+            case "..": _ = components.popLast()
+            default: components.append(component)
+            }
+        }
+        return "/" + components.joined(separator: "/")
+    }
+
     /// The volume first, then each folder down to `url`.
+    /// Touches the filesystem: never call on the main thread.
     public static func segments(for url: URL) -> [PathSegment] {
         let components = url.standardizedFileURL.pathComponents
         // "/Volumes/<name>/..." belongs to that volume, anything else to the startup volume.

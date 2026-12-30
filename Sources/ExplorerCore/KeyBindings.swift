@@ -5,6 +5,7 @@ public enum Command: String, Sendable, Codable, CaseIterable, CodingKeyRepresent
 }
 
 public struct KeyModifiers: OptionSet, Sendable, Codable, Hashable {
+    /// persisted — never change bit values
     public let rawValue: Int
     public init(rawValue: Int) { self.rawValue = rawValue }
 
@@ -47,6 +48,24 @@ public struct KeyBindings: Sendable, Codable, Equatable {
         .refresh: [KeyChord(key: "f5"), KeyChord(key: "r", modifiers: .command)],
     ])
 
+    private init(chords: [Command: [KeyChord]]) {
+        self.chords = chords
+    }
+
+    /// Tolerates saved data from other versions: unknown commands are skipped, missing ones get
+    /// their defaults, and a chord claimed twice stays with the first command in `Command` order.
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        let saved = try values.decode([String: [KeyChord]].self, forKey: .chords)
+        var taken: Set<KeyChord> = []
+        var chords: [Command: [KeyChord]] = [:]
+        for command in Command.allCases {
+            let wanted = saved[command.rawValue] ?? Self.defaults.chords(for: command)
+            chords[command] = wanted.filter { taken.insert($0).inserted }
+        }
+        self.chords = chords
+    }
+
     public func command(for chord: KeyChord) -> Command? {
         chords.first { $0.value.contains(chord) }?.key
     }
@@ -57,6 +76,8 @@ public struct KeyBindings: Sendable, Codable, Equatable {
 
     /// Replaces the chords of `command`. Returns the commands that lost a chord to it.
     public mutating func set(_ newChords: [KeyChord], for command: Command) -> [Command] {
+        var seen: Set<KeyChord> = []
+        let newChords = newChords.filter { seen.insert($0).inserted }
         var lost: [Command] = []
         for other in Command.allCases where other != command {
             let kept = self.chords(for: other).filter { !newChords.contains($0) }

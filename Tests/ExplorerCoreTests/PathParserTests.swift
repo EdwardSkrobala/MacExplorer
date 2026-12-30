@@ -42,6 +42,20 @@ private func expect(
         expect("/usr", in: tmp.url, resolvesTo: .directory, at: URL(filePath: "/usr"))
     }
 
+    @Test func resolveDotDotIsLexical() throws {
+        let tmp = try TempDir()
+        defer { tmp.remove() }
+        try tmp.dir("other")
+        try tmp.dir("other/target")
+        try tmp.dir("other/target/sub")
+        let link = try tmp.symlink("link", to: "other/target")
+
+        expect("link/sub/..", in: tmp.url, resolvesTo: .directory, at: link)
+        expect("link/./sub/../..", in: tmp.url, resolvesTo: .directory, at: tmp.url)
+        expect("..", in: link, resolvesTo: .directory, at: tmp.url)
+        expect(tmp.url.path + "/link/sub/..", in: URL(filePath: "/"), resolvesTo: .directory, at: link)
+    }
+
     @Test func resolveTrailingSlashAndSpaces() throws {
         let tmp = try TempDir()
         defer { tmp.remove() }
