@@ -1,12 +1,16 @@
 #!/bin/bash
 # Runs UITests/scenarios/*.json (or SCENARIO=name) against build/Explorer.app.
-# Exit code: number of failed scenarios; 2 without running any if Accessibility is not granted.
+# Exit code: number of failed scenarios (at most 63), or 64 if none could run
+# (axdrive does not build, or Accessibility is not granted).
+# `make` itself exits 2 on any of these and shows this code as "Error N".
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-swift build --product axdrive
-AXDRIVE="$(swift build --show-bin-path)/axdrive"
-"$AXDRIVE" check-permissions || exit 2
+CANNOT_RUN=64
+swift build --product axdrive || exit "$CANNOT_RUN"
+BIN=$(swift build --show-bin-path) || exit "$CANNOT_RUN"
+AXDRIVE="$BIN/axdrive"
+"$AXDRIVE" check-permissions || exit "$CANNOT_RUN"
 
 if [ -n "${SCENARIO:-}" ]; then
     scenarios=("UITests/scenarios/${SCENARIO%.json}.json")
@@ -18,4 +22,4 @@ failures=0
 for scenario in "${scenarios[@]}"; do
     "$AXDRIVE" run "$scenario" --app build/Explorer.app --fixtures build/fixtures || failures=$((failures + 1))
 done
-exit "$failures"
+exit $((failures < CANNOT_RUN ? failures : CANNOT_RUN - 1))

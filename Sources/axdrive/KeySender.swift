@@ -10,10 +10,13 @@ struct KeySender {
         "q": 12, "w": 13, "e": 14, "r": 15, "y": 16, "t": 17, "o": 31, "u": 32, "i": 34, "p": 35,
         "l": 37, "j": 38, "k": 40, "n": 45, "m": 46,
         "1": 18, "2": 19, "3": 20, "4": 21, "6": 22, "5": 23, "9": 25, "7": 26, "8": 28, "0": 29,
-        "]": 30, "[": 33,
+        "]": 30, "[": 33, "=": 24, "-": 27, "'": 39, ";": 41, "\\": 42, ",": 43, "/": 44, ".": 47, "`": 50,
         "return": 36, "tab": 48, "space": 49, "delete": 51, "escape": 53,
         "left": 123, "right": 124, "down": 125, "up": 126, "f2": 120, "f5": 96,
     ]
+
+    /// Characters typed as Shift plus another key.
+    private static let shifted: [Character: String] = ["_": "-", "~": "`"]
 
     private static let modifierFlags: [String: CGEventFlags] = [
         "command": .maskCommand, "option": .maskAlternate, "control": .maskControl, "shift": .maskShift,
@@ -36,8 +39,16 @@ struct KeySender {
 
     func type(_ text: String) throws {
         for character in text {
-            let code = Self.keyCodes[character.lowercased()] ?? 0
-            try post(code: code, flags: character.isUppercase ? .maskShift : [], text: String(character))
+            if character.isNewline {
+                try press("return", mods: [])
+                continue
+            }
+            let base = Self.shifted[character]
+            let name = character == " " ? "space" : base ?? character.lowercased()
+            // Other characters have no known key; the unicode string alone carries them.
+            let code = Self.keyCodes[name] ?? 0
+            let shift = base != nil || character.isUppercase
+            try post(code: code, flags: shift ? .maskShift : [], text: String(character))
         }
     }
 

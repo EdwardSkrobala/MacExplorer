@@ -1,4 +1,5 @@
 // Dev-only driver for the UI checks: launches Explorer and drives it through accessibility.
+import AppKit
 import ApplicationServices
 import Foundation
 
@@ -68,9 +69,9 @@ func checkPermissions() -> Bool {
 // MARK: - Running a scenario
 
 /// Retries `probe` until it returns nil (success) or time runs out; then throws its last complaint.
-func eventually(_ timeoutMs: Int, _ probe: () -> String?) throws {
+func eventually(_ timeoutMs: Int, _ probe: (_ deadline: Date) -> String?) throws {
     let deadline = Date(timeIntervalSinceNow: Double(timeoutMs) / 1000)
-    while let complaint = probe() {
+    while let complaint = probe(deadline) {
         if Date() >= deadline { throw ScenarioError(complaint) }
         usleep(50_000)
     }
@@ -112,9 +113,19 @@ struct Runner {
     }
 
     func waitForWindow() throws {
-        try eventually(10_000) { client.hasWindow ? nil : "no window appeared" }
-        client.activate()
+        try eventually(10_000) { _ in client.hasWindow ? nil : "no window appeared" }
+        try activate()
         usleep(300_000)
+    }
+
+    /// Keys only reach the first responder of the active app.
+    func activate() throws {
+        func waitUntilActive() throws {
+            try eventually(2000) { _ in client.isActive ? nil : "could not activate app" }
+        }
+        if client.requestActivation(), (try? waitUntilActive()) != nil { return }
+        NSRunningApplication(processIdentifier: process.processIdentifier)?.activate()
+        try waitUntilActive()
     }
 
     func perform(_ step: Step) throws {
@@ -122,8 +133,8 @@ struct Runner {
 
         /// Retries `check` on the element with `id`; it returns what is wrong, or nil.
         func expect(_ id: String, _ check: (AXUIElement) -> String?) throws {
-            try eventually(step.timeoutMs) {
-                guard let element = client.find(id) else { return "no element \"\(id)\"" }
+            try eventually(step.timeoutMs) { deadline in
+                guard let element = client.find(id, deadline: deadline) else { return "no element \"\(id)\"" }
                 return check(element)
             }
         }
@@ -142,7 +153,13 @@ struct Runner {
             try keys.press(name, mods: mods)
             settle()
         case .click(let id):
-            try expect(id) { client.press($0) ? nil : "cannot press \(id)" }
+            // Only the lookup is retried: a second press could undo the first.
+            var target: AXUIElement?
+            try expect(id) {
+                target = $0
+                return nil
+            }
+            guard let target, client.press(target) else { throw ScenarioError("cannot press \(id)") }
             settle()
         case .type(let text):
             try keys.type(text)
@@ -165,13 +182,14 @@ struct Runner {
                     ? nil : "selected row of \(id) is \(name.map { "\"\($0)\"" } ?? "none"), expected \"\(expected)\""
             }
         case .assertFocused(let id):
-            try eventually(step.timeoutMs) {
+            try eventually(step.timeoutMs) { _ in
                 let focused = client.focusedIdentifier()
                 return focused == id ? nil : "focus is on \(focused ?? "an unidentified element"), expected \(id)"
             }
         case .assertEnabled(let id, let expected):
             try expect(id) {
-                client.isEnabled($0) == expected ? nil : "\(id) is \(expected ? "disabled" : "enabled")"
+                guard let enabled = client.isEnabled($0) else { return "\(id) has no AXEnabled" }
+                return enabled == expected ? nil : "\(id) is \(enabled ? "enabled" : "disabled")"
             }
         case .screenshot(let name):
             usleep(300_000)

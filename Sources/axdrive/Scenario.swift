@@ -67,9 +67,14 @@ struct Step {
             action = .assertSelectedName(id: try field("id"), equals: try field("equals"))
         case "assertFocused": action = .assertFocused(id: try string())
         case "assertEnabled": action = .assertEnabled(id: try field("id"), equals: try field("equals"))
-        case "screenshot": action = .screenshot(name: try string())
+        case "screenshot":
+            let file = try string()
+            guard !file.contains("/"), !file.contains("..") else {
+                throw ScenarioError("screenshot name \"\(file)\" must not contain \"/\" or \"..\"")
+            }
+            action = .screenshot(name: file)
         case "sleepMs":
-            guard let ms = value as? Int else { throw ScenarioError("sleepMs takes a number") }
+            guard let ms = value as? Int, ms >= 0 else { throw ScenarioError("sleepMs takes a number of 0 or more") }
             action = .sleep(ms: ms)
         default: throw ScenarioError("unknown step \"\(name)\"")
         }

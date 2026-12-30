@@ -1,4 +1,5 @@
 import ApplicationServices
+import Foundation
 
 /// Reads and presses the accessibility elements of one running app.
 struct AXClient {
@@ -6,20 +7,28 @@ struct AXClient {
 
     init(pid: pid_t) {
         app = AXUIElementCreateApplication(pid)
+        // On the system-wide element this is the default for every element read from the app.
+        AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 2)
         AXUIElementSetMessagingTimeout(app, 2)
     }
 
     var hasWindow: Bool { !elements(app, kAXWindowsAttribute).isEmpty }
 
-    func activate() {
-        AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+    /// Asks the app to come to the front; `isActive` tells whether it has.
+    func requestActivation() -> Bool {
+        AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue) == .success
     }
 
-    /// Breadth first, windows before the menu bar, so shallow controls are found before table cells.
-    func find(_ identifier: String) -> AXUIElement? {
-        var queue = elements(app, kAXWindowsAttribute) + elements(app, kAXChildrenAttribute)
+    var isActive: Bool {
+        attribute(app, kAXFrontmostAttribute) as? Bool == true && element(app, kAXFocusedWindowAttribute) != nil
+    }
+
+    /// Breadth first through the windows, so shallow controls are found before table cells.
+    /// Gives up at `deadline`, so that a miss in a large tree does not overrun the step's timeout.
+    func find(_ identifier: String, deadline: Date) -> AXUIElement? {
+        var queue = elements(app, kAXWindowsAttribute)
         var next = 0
-        while next < queue.count, next < 20_000 {
+        while next < queue.count, next < 20_000, next == 0 || Date() < deadline {
             let element = queue[next]
             next += 1
             if self.identifier(element) == identifier { return element }
@@ -28,8 +37,15 @@ struct AXClient {
         return nil
     }
 
+    /// Identifier of the focused element or of its nearest ancestor that has one.
     func focusedIdentifier() -> String? {
-        element(app, kAXFocusedUIElementAttribute).flatMap(identifier)
+        var current = element(app, kAXFocusedUIElementAttribute)
+        for _ in 0..<64 {
+            guard let focused = current else { break }
+            if let found = identifier(focused), !found.isEmpty { return found }
+            current = element(focused, kAXParentAttribute)
+        }
+        return nil
     }
 
     func identifier(_ element: AXUIElement) -> String? {
@@ -57,7 +73,9 @@ struct AXClient {
     }
 
     func press(_ element: AXUIElement) -> Bool {
-        AXUIElementPerformAction(element, kAXPressAction as CFString) == .success
+        let result = AXUIElementPerformAction(element, kAXPressAction as CFString)
+        // A press that opens a menu does not return until the menu closes, and times out.
+        return result == .success || result == .cannotComplete
     }
 
     private func firstText(in element: AXUIElement) -> String? {
