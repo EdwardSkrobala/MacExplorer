@@ -408,9 +408,8 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
             return cell
         }
         let cell = reused as? TextCellView ?? TextCellView(identifier: identifier)
-        cell.textField?.textColor = .secondaryLabelColor
         cell.textField?.alignment = key == .size ? .right : .left
-        cell.textField?.stringValue = switch key {
+        let text = switch key {
         case .dateModified: Formatters.date(item.dateModified)
         case .dateCreated: Formatters.date(item.dateCreated)
         case .dateAdded: Formatters.date(item.dateAdded)
@@ -419,6 +418,7 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
         case .size: Formatters.size(item)
         case .name: item.name
         }
+        cell.configure(text, dimmed: item.isHidden)
         return cell
     }
 

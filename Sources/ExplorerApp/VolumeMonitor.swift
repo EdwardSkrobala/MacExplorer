@@ -7,6 +7,8 @@ import AppKit
     /// A volume has moved to another mount point. Followed by `onChange`.
     var onRename: ((_ old: URL, _ new: URL) -> Void)?
 
+    private static let renameSettles = Duration.milliseconds(1500)
+
     override init() {
         super.init()
         // Posted on the main thread. An observer registered this way is dropped when it dies.
@@ -30,6 +32,12 @@ import AppKit
             onRename?(old, new)
         }
         onChange?(nil)
+        // For a moment Foundation may still answer with the old name, or fail to find the
+        // volume, so whatever was read just now is read once more.
+        Task { [weak self] in
+            try? await Task.sleep(for: Self.renameSettles)
+            self?.onChange?(nil)
+        }
     }
 
     @objc private func unmounted(_ notification: Notification) {

@@ -86,7 +86,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         }
         // Before `onChange`, so the free space is read at the new path.
         volumes.onRename = { [weak self] in self?.state.relocate(from: $0, to: $1) }
-        volumes.onChange = { [weak self] _ in self?.statusBar.refreshFreeSpace() }
+        volumes.onChange = { [weak self] _ in
+            self?.statusBar.refreshFreeSpace()
+            self?.addressBar.reread()
+        }
     }
 
     private func showItemCount() {

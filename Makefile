@@ -47,4 +47,4 @@ clean:
 	[ ! -d build/fixtures/Locked ] || chmod 755 build/fixtures/Locked
 	rm -rf build .build
 
-.PHONY: test app run install iconfixtures ui-check bench clean
+.PHONY: test app run install icon fixtures ui-check bench clean

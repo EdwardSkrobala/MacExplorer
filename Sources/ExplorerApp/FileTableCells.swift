@@ -23,6 +23,13 @@ class TextCellView: NSTableCellView {
         fatalError("init(coder:) is not supported")
     }
 
+    /// A column beside the name. Hidden items are a shade fainter, as in Finder; both colours
+    /// are semantic, so a selected row still reads.
+    func configure(_ text: String, dimmed: Bool) {
+        label.stringValue = text
+        label.textColor = dimmed ? .tertiaryLabelColor : .secondaryLabelColor
+    }
+
     override func resizeSubviews(withOldSize oldSize: NSSize) {
         super.resizeSubviews(withOldSize: oldSize)
         // The text itself goes where asked; a label's frame is a little wider than that.
@@ -59,6 +66,8 @@ final class NameCellView: TextCellView {
 
     func configure(_ item: FileItem, icons: IconCache) {
         label.stringValue = item.name
+        label.textColor = item.isHidden ? .secondaryLabelColor : .labelColor
+        icon.alphaValue = item.isHidden ? 0.5 : 1
         let key = IconCache.Key(item)
         iconKey = key
         if let cached = icons.cachedIcon(for: key) {

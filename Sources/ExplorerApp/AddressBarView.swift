@@ -72,9 +72,15 @@ final class AddressBarView: NSView, NSTextFieldDelegate {
         guard path != self.path else { return }
         self.path = path
         NSAccessibility.post(element: self, notification: .valueChanged)
+        reread()
+    }
+
+    /// Reads the names of the breadcrumbs again, as after a volume is renamed.
+    func reread() {
+        let (folder, path) = (folder, path)
         Task {
             let segments = await Self.segments(of: folder)
-            guard path == self.path else { return }
+            guard path == self.path, segments != self.segments else { return }
             rebuild(segments)
         }
     }

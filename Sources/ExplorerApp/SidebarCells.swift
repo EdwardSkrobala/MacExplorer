@@ -81,9 +81,11 @@ final class SidebarItemView: NSTableCellView {
         imageView?.alphaValue = alpha
         textField?.alphaValue = alpha
         toolTip = item.isAvailable ? nil : "Not available"
+        textField?.setAccessibilityHelp(toolTip)
         eject.isHidden = !canEject
         ejectWidth?.constant = canEject ? 16 : 0
         eject.toolTip = "Eject \(item.title)"
+        eject.setAccessibilityIdentifier("eject-\(item.title)")
         eject.setAccessibilityLabel("Eject \(item.title)")
     }
 
