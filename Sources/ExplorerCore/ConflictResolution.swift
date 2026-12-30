@@ -33,5 +33,6 @@ public enum ErrorChoice: Sendable {
     case cancel
 }
 
-/// Asked when an item fails.
-public typealias ErrorResolver = @Sendable (OperationError) async -> ErrorChoice
+/// Asked when an item fails. `applyToAll` is honoured for `.skip` only: every later failure is then
+/// skipped without asking.
+public typealias ErrorResolver = @Sendable (OperationError) async -> (ErrorChoice, applyToAll: Bool)

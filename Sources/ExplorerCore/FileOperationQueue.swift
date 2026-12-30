@@ -43,6 +43,12 @@ struct EngineHooks: Sendable {
     var didCopyChunk: (@Sendable (_ bytes: Int64, _ cancel: () -> Void) -> Void)?
     /// A file, symlink or package has been transferred.
     var didTransferItem: (@Sendable (_ source: URL, _ cancel: () -> Void) -> Void)?
+    /// A move across volumes has copied an item and not yet checked it against the source.
+    var didCopyForMove: (@Sendable (_ source: URL) -> Void)?
+    /// The checked copy of a package is in place and the source is about to be removed.
+    var willRemovePackage: (@Sendable (_ source: URL) -> Void)?
+    /// The incomplete copy of a cancelled folder has gone to the Trash.
+    var didTrashPartialCopy: (@Sendable (_ trashURL: URL) -> Void)?
 }
 
 /// Copies block their thread for long, which the cooperative pool is not made for.

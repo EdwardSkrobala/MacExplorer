@@ -21,6 +21,9 @@ final class FileOperationEngine {
     private var created: [URL] = []
     private var errors: [OperationError] = []
     private var stickyChoice: ConflictChoice?
+    private var skipAllErrors = false
+    /// Packages whose source could be removed only in part, so whose copy must be kept.
+    private var partialRemovals = 0
 
     private var totalBytes: Int64 = 0
     private var totalItems = 0
@@ -92,10 +95,16 @@ final class FileOperationEngine {
                     url: FS.url(path, isDirectory: FS.info(path).map(FS.isDirectory) ?? false),
                     message: error.localizedDescription
                 )
-                switch await errorResolver(failure) {
+                if skipAllErrors {
+                    errors.append(failure)
+                    return nil
+                }
+                let (choice, applyToAll) = await errorResolver(failure)
+                switch choice {
                 case .retry:
                     continue
                 case .skip:
+                    skipAllErrors = applyToAll
                     errors.append(failure)
                     return nil
                 case .cancel:
@@ -365,9 +374,20 @@ final class FileOperationEngine {
             }
         }
         if mode == .move, complete {
-            guard try await attempt(source, { try moveToTrash(source) }) != nil else { return false }
+            guard try await attempt(source, { try removeEmptied(source) }) != nil else { return false }
         }
         return complete
+    }
+
+    /// Removes a folder a merge has emptied. Only `rmdir`, so that anything that turned up in it
+    /// stays; one still holding the `.DS_Store` that was left behind goes to the Trash.
+    private func removeEmptied(_ folder: String) throws {
+        if try FS.children(folder) == [".DS_Store"] {
+            try moveToTrash(folder)
+        } else {
+            try FS.removeEmptyDirectory(folder)
+            steps.append(.recreateFolder(FS.url(folder, isDirectory: true)))
+        }
     }
 
     /// Lists a folder, refusing one that is another volume's mount point: moving or deleting
@@ -386,6 +406,7 @@ final class FileOperationEngine {
         _ source: String, to target: String, mode: Mode, replacing: Bool, records: Bool
     ) async throws -> Bool {
         var names: [String] = []
+        let mark = steps.count
         let made: Void? = try await attempt(source) {
             // Moving out of a mounted volume's root would empty the volume.
             names = mode == .move ? try childrenOnOneVolume(source) : try FS.children(source)
@@ -399,15 +420,60 @@ final class FileOperationEngine {
             steps.append(.trashCreated(url))
             created.append(url)
         }
-        var complete = true
-        var finished = false
-        defer {
-            // Interrupted: what did arrive still gets the folder's attributes.
-            if !finished { try? FS.copyAttributes(from: source, to: target) }
+        let replaced = folderStep > mark
+        let partialBefore = partialRemovals
+        do {
+            let complete = try await fillFolder(source, names: names, into: target, mode: mode)
             // The copy's own step covers everything in it.
             if mode == .copy, records { steps.removeSubrange((folderStep + 1)...) }
+            if mode == .move, partialRemovals > partialBefore {
+                // Trashing the folder would take the only whole copy of what is in it.
+                steps.remove(at: folderStep)
+            } else if mode == .move, complete {
+                let url = FS.url(source, isDirectory: true)
+                guard try await attempt(source, { try FS.removeEmptyDirectory(source) }) != nil else { return false }
+                if records {
+                    // Moved whole: one step stands for it, after any that trashed what it replaced.
+                    steps.removeSubrange(folderStep...)
+                    steps.append(.moveBack(from: FS.url(target, isDirectory: true), to: url))
+                }
+            }
+            return complete
+        } catch {
+            // Interrupted. A half copy is of no use; a half move holds what is no longer in the source.
+            if mode == .copy, records, trashPartialCopy(target) {
+                steps.removeSubrange(folderStep...)
+                created.removeAll { $0 == url }
+                if replaced, case let .restoreFromTrash(trashURL, _) = steps.last,
+                   FS.renameExclusively(FS.path(trashURL), to: target) == 0 {
+                    steps.removeLast()
+                }
+            } else {
+                // What did arrive still gets the folder's attributes.
+                try? FS.copyAttributes(from: source, to: target)
+                if mode == .copy, records { steps.removeSubrange((folderStep + 1)...) }
+                if mode == .move, partialRemovals > partialBefore { steps.remove(at: folderStep) }
+            }
+            throw error
         }
+    }
 
+    /// False if the Trash would not take it, in which case it stays where it is.
+    private func trashPartialCopy(_ path: String) -> Bool {
+        var trashed: NSURL?
+        do {
+            try FileManager.default.trashItem(at: FS.url(path, isDirectory: true), resultingItemURL: &trashed)
+        } catch {
+            return false
+        }
+        if let trashed = trashed as URL? { hooks.didTrashPartialCopy?(trashed) }
+        return true
+    }
+
+    /// Transfers the contents of `source` into the folder just made at `target`, then its attributes.
+    /// False if something was left behind.
+    private func fillFolder(_ source: String, names: [String], into target: String, mode: Mode) async throws -> Bool {
+        var complete = true
         for name in names {
             let child = FS.join(source, name)
             if let info = FS.info(child), FS.isDirectory(info), info.st_dev != FS.info(source)?.st_dev {
@@ -421,18 +487,7 @@ final class FileOperationEngine {
         }
 
         let attributed: Void? = try await attempt(source) { try FS.copyAttributes(from: source, to: target) }
-        finished = true
-        if attributed == nil { complete = false }
-        if mode == .move, complete {
-            let url = FS.url(source, isDirectory: true)
-            guard try await attempt(source, { try FS.removeEmptyDirectory(source) }) != nil else { return false }
-            if records {
-                // Moved whole: one step stands for it, after any that trashed what it replaced.
-                steps.removeSubrange(folderStep...)
-                steps.append(.moveBack(from: FS.url(target, isDirectory: true), to: url))
-            }
-        }
-        return complete
+        return complete && attributed != nil
     }
 
     /// Transfers a file, symlink or package as one unit.
@@ -446,8 +501,8 @@ final class FileOperationEngine {
             let isDirectory = FS.isDirectory(before)
             bytes = isDirectory ? try packageSize(source)
                 : before.st_mode & S_IFMT == S_IFREG ? Int64(before.st_size) : 0
-            // A locked source could be copied but not removed.
-            if mode == .move, before.st_flags & FS.lockFlags != 0 { throw FS.Failure.posix(EPERM) }
+            // A source that could not be removed in full is refused while it is still whole.
+            let snapshot = mode == .move ? try removableSnapshot(source) : [:]
 
             let folder = FS.parent(target)
             let staged = FS.join(folder, ".macexplorer-\(UUID().uuidString).partial")
@@ -455,11 +510,11 @@ final class FileOperationEngine {
             var copied: Int64 = 0
             try copyTree(source, to: staged, canClone: before.st_dev == (try directoryInfo(folder)).st_dev, copied: &copied)
             if mode == .move {
+                hooks.didCopyForMove?(FS.url(source, isDirectory: isDirectory))
+                guard try removableSnapshot(source) == snapshot else {
+                    throw FS.Failure("The item changed while it was being copied.")
+                }
                 try verify(staged, matches: source)
-                let after = try FS.existingInfo(source)
-                guard after.st_size == before.st_size, after.st_mtimespec.tv_sec == before.st_mtimespec.tv_sec,
-                      after.st_mtimespec.tv_nsec == before.st_mtimespec.tv_nsec
-                else { throw FS.Failure("The item changed while it was being copied.") }
             }
 
             let mark = steps.count
@@ -467,6 +522,7 @@ final class FileOperationEngine {
             if mode == .move {
                 do {
                     if isDirectory {
+                        hooks.willRemovePackage?(FS.url(source, isDirectory: true))
                         try removeTree(source, listedIn: target)
                     } else {
                         try FS.unlinkItem(source)
@@ -482,14 +538,16 @@ final class FileOperationEngine {
                 } catch {
                     // Partly removed: the copy is the only whole one and stays.
                     leftBehind = error.localizedDescription
+                    partialRemovals += 1
                 }
             }
 
             let url = FS.url(target, isDirectory: isDirectory)
             if records {
-                if mode == .copy || leftBehind != nil {
+                // A copy left next to a partly removed source gets no step: it must not be trashed.
+                if mode == .copy {
                     steps.append(.trashCreated(url))
-                } else {
+                } else if leftBehind == nil {
                     steps.append(.moveBack(from: url, to: FS.url(source, isDirectory: isDirectory)))
                 }
                 created.append(url)
@@ -579,7 +637,46 @@ final class FileOperationEngine {
         guard status >= 0 else { throw FS.Failure.posix(code) }
     }
 
-    /// Checks that a copy has every item of the source, files with the same size.
+    private struct Snapshot: Equatable {
+        var type: mode_t
+        var size: off_t = 0
+        var seconds = 0
+        var nanoseconds = 0
+    }
+
+    private static let undeletable = FS.lockFlags | UInt32(SF_IMMUTABLE) | UInt32(SF_APPEND) | UInt32(SF_NOUNLINK)
+
+    /// Every item of the tree at `path`, by relative path. Fails if any of it could not be removed:
+    /// it is locked, or its folder cannot be written.
+    private func removableSnapshot(_ path: String) throws -> [String: Snapshot] {
+        var entries: [String: Snapshot] = [:]
+        func requireWritable(_ folder: String) throws {
+            guard access(folder, W_OK | X_OK) == 0 else { throw FS.Failure.posix() }
+        }
+        func add(_ path: String, as relative: String) throws {
+            try checkCancelled()
+            let info = try FS.existingInfo(path)
+            if info.st_flags & Self.undeletable != 0 {
+                throw FS.Failure("\u{201C}\(FS.name(path))\u{201D} is locked.")
+            }
+            var entry = Snapshot(type: info.st_mode & S_IFMT)
+            if FS.isDirectory(info) {
+                let names = try FS.children(path)
+                if !names.isEmpty { try requireWritable(path) }
+                for name in names { try add(FS.join(path, name), as: relative + "/" + name) }
+            } else {
+                entry.size = info.st_size
+                entry.seconds = info.st_mtimespec.tv_sec
+                entry.nanoseconds = info.st_mtimespec.tv_nsec
+            }
+            entries[relative] = entry
+        }
+        try requireWritable(FS.parent(path))
+        try add(path, as: "")
+        return entries
+    }
+
+    /// Checks that a copy has every item of the source, files with the same size and date.
     private func verify(_ copy: String, matches source: String) throws {
         let original = try FS.existingInfo(source)
         let info = try FS.existingInfo(copy)
@@ -594,6 +691,10 @@ final class FileOperationEngine {
             for name in names { try verify(FS.join(copy, name), matches: FS.join(source, name)) }
         } else if original.st_size != info.st_size {
             throw FS.Failure("The size of the copy does not match the original.")
+        } else if original.st_mode & S_IFMT == S_IFREG,
+                  abs(original.st_mtimespec.tv_sec - info.st_mtimespec.tv_sec) > 2 {
+            // Some file systems keep coarser dates.
+            throw FS.Failure("The date of the copy does not match the original.")
         }
     }
 

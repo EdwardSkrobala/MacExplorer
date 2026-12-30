@@ -13,14 +13,16 @@ final class Answers: Sendable {
     private let conflict: ConflictChoice
     private let applyToAll: Bool
     private let error: @Sendable (OperationError, Int) -> ErrorChoice
+    private let skipAll: Bool
 
     init(
-        conflict: ConflictChoice = .skip, applyToAll: Bool = false,
+        conflict: ConflictChoice = .skip, applyToAll: Bool = false, errorsToAll: Bool = false,
         error: @escaping @Sendable (OperationError, Int) -> ErrorChoice = { _, _ in .skip }
     ) {
         self.conflict = conflict
         self.applyToAll = applyToAll
         self.error = error
+        skipAll = errorsToAll
     }
 
     var conflicts: [ConflictRequest] { state.withLock { $0.conflicts } }
@@ -39,7 +41,7 @@ final class Answers: Sendable {
                 $0.errors.append(error)
                 return $0.errors.count
             }
-            return self.error(error, count)
+            return (self.error(error, count), self.skipAll)
         })
     }
 }

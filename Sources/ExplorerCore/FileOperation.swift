@@ -54,6 +54,8 @@ public enum UndoStep: Sendable, Equatable {
     case trashCreated(URL)
     case restoreFromTrash(trashURL: URL, original: URL)
     case renameBack(from: URL, to: URL)
+    /// A folder that was removed because it had been emptied; reverting makes it again.
+    case recreateFolder(URL)
 }
 
 public struct UndoRecord: Sendable, Equatable {

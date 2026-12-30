@@ -138,6 +138,87 @@ struct CrossVolumeMoveTests {
         #expect(tree(disk.url.appending(path: "folder")) == ["open"])
     }
 
+    /// A folder holding `folder/Tool.app` with two files.
+    private func package() throws -> (tmp: TempDir, folder: URL, app: URL) {
+        let tmp = try TempDir()
+        let folder = try tmp.dir("folder")
+        let app = try tmp.dir("folder/Tool.app")
+        try tmp.file("folder/Tool.app/a", bytes: 10)
+        try tmp.file("folder/Tool.app/b", bytes: 10)
+        return (tmp, folder, app)
+    }
+
+    @Test(arguments: [false, true])
+    func aPackageWithALockedFileIsNotTouched(readOnlyFolder: Bool) async throws {
+        let disk = try DiskImage()
+        defer { disk.remove() }
+        let (tmp, _, app) = try package()
+        defer { tmp.remove() }
+        try tmp.dir("folder/Tool.app/sub")
+        let locked = try tmp.file("folder/Tool.app/sub/z", bytes: 1)
+        let sub = locked.deletingLastPathComponent().plainPath
+        if readOnlyFolder { chmod(sub, 0o555) } else { chflags(locked.plainPath, UInt32(UF_IMMUTABLE)) }
+        defer {
+            chmod(sub, 0o755)
+            chflags(locked.plainPath, 0)
+        }
+        let answers = Answers()
+
+        let result = await answers.run(.move([app], to: disk.url))
+
+        #expect(answers.errors.count == 1)
+        #expect(tree(app) == ["a", "b", "sub", "sub/z"])
+        #expect(!disk.url.appending(path: "Tool.app").exists)
+        #expect(result.undo == nil)
+    }
+
+    @Test(arguments: [false, true])
+    func aPartlyRemovedPackageIsNeverTrashedByUndo(inFolder: Bool) async throws {
+        let disk = try DiskImage()
+        defer { disk.remove() }
+        let (tmp, folder, app) = try package()
+        defer { tmp.remove() }
+        let locked = app.appending(path: "b").plainPath
+        defer { chflags(locked, 0) }
+        let queue = FileOperationQueue(allowClone: true, hooks: EngineHooks(
+            willRemovePackage: { _ in chflags(locked, UInt32(UF_IMMUTABLE)) }
+        ))
+
+        let result = await Answers().run(.move([inFolder ? folder : app], to: disk.url), on: queue)
+
+        let copy = disk.url.appending(path: inFolder ? "folder/Tool.app" : "Tool.app")
+        #expect(tree(copy) == ["a", "b"])
+        #expect(app.appending(path: "b").exists)
+        #expect(result.errors.count == 1)
+        #expect(!(result.undo?.steps ?? []).contains { if case .trashCreated = $0 { true } else { false } })
+        #expect(result.created.map(\.lastPathComponent) == [inFolder ? "folder" : "Tool.app"] + (inFolder ? ["Tool.app"] : []))
+    }
+
+    @Test(arguments: [false, true])
+    func aSourceRewrittenDuringTheMoveIsKept(isPackage: Bool) async throws {
+        let disk = try DiskImage()
+        defer { disk.remove() }
+        let (tmp, _, app) = try package()
+        defer { tmp.remove() }
+        let file = app.appending(path: "a")
+        let source = isPackage ? app : file
+        let path = file.plainPath
+        let queue = FileOperationQueue(allowClone: true, hooks: EngineHooks(didCopyForMove: { _ in
+            // Same size, in place.
+            let descriptor = open(path, O_WRONLY)
+            _ = Darwin.write(descriptor, "new", 3)
+            close(descriptor)
+        }))
+        let answers = Answers()
+
+        let result = await answers.run(.move([source], to: disk.url), on: queue)
+
+        #expect(answers.errors.count == 1)
+        #expect(result.undo == nil)
+        #expect(file.exists)
+        #expect(!disk.url.appending(path: source.lastPathComponent).exists)
+    }
+
     @Test func deleteDoesNotCrossAMountPoint() async throws {
         let disk = try DiskImage()
         defer { disk.remove() }

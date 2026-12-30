@@ -266,7 +266,7 @@ struct FileOperationTests {
             while handle.withLock({ $0 == nil }) { await Task.yield() }
             handle.withLock { $0?.cancel() }
             return (.replace, false)
-        }, errors: { _ in .skip })
+        }, errors: { _ in (.skip, false) })
         handle.withLock { $0 = started }
 
         let result = await started.result
@@ -333,6 +333,55 @@ struct FileOperationTests {
         #expect(answers.errors.map(\.url.plainPath) == [at("from/missing").plainPath])
         #expect(result.errors.count == 1)
         #expect(tree(to) == ["b"])
+    }
+
+    @Test func skipAllAsksOnce() async throws {
+        defer { tmp.remove() }
+        let answers = Answers(errorsToAll: true)
+
+        let result = await answers.run(.copy([at("from/a"), at("from/b"), at("from/c")], to: to))
+
+        #expect(answers.errors.count == 1)
+        #expect(result.errors.count == 3)
+    }
+
+    @Test func retryIsNeverApplyToAll() async throws {
+        defer { tmp.remove() }
+        let answers = Answers(errorsToAll: true, error: { _, count in count < 3 ? .retry : .skip })
+
+        let result = await answers.run(.copy([at("from/a")], to: to))
+
+        #expect(answers.errors.count == 3)
+        #expect(result.errors.count == 1)
+    }
+
+    // MARK: Cancelled folder copies
+
+    @Test(arguments: [false, true])
+    func cancelledFolderCopyGoesToTheTrash(replacing: Bool) async throws {
+        defer { tmp.remove() }
+        let first = try file("from/first")
+        let name = "partial-\(UUID().uuidString)"
+        _ = try file("from/\(name)/sub/a")
+        _ = try file("from/\(name)/sub/b")
+        if replacing { _ = try file("to/\(name)", "old") }
+        let trashed = Mutex<[URL]>([])
+        let queue = FileOperationQueue(allowClone: true, hooks: EngineHooks(
+            didTransferItem: { source, cancel in if source.lastPathComponent == "a" { cancel() } },
+            didTrashPartialCopy: { url in trashed.withLock { $0.append(url) } }
+        ))
+        defer { for url in trashed.withLock({ $0 }) { try? FileManager.default.removeItem(at: url) } }
+
+        let result = await Answers(conflict: .replace).run(.copy([first, at("from/\(name)")], to: to), on: queue)
+        defer { result.removeTrashed() }
+
+        #expect(result.cancelled)
+        #expect(trashed.withLock { $0.count } == 1)
+        #expect(tree(to) == (replacing ? ["first", name] : ["first"]))
+        if replacing { #expect(at("to/\(name)").text == "old") }
+        #expect(result.created.map(\.plainPath) == [at("to/first").plainPath])
+        #expect(result.undo?.steps == [.trashCreated(URL(filePath: at("to/first").plainPath, directoryHint: .notDirectory))])
+        #expect(tree(at("from/\(name)")) == ["sub", "sub/a", "sub/b"])
     }
 
     // MARK: Trash, delete
@@ -452,11 +501,25 @@ struct FileOperationTests {
         #expect(result.errors.isEmpty)
         #expect(tree(to) == ["a", "b"])
         #expect(!source.exists)
-        guard case let .restoreFromTrash(_, original) = result.undo?.steps.last else {
-            Issue.record("source not trashed")
-            return
-        }
-        #expect(original.plainPath == source.plainPath)
+        #expect(result.undo?.steps.last == .recreateFolder(
+            URL(filePath: source.plainPath, directoryHint: .isDirectory)
+        ))
+    }
+
+    @Test func mergeRemovesEmptiedFoldersWithoutTheTrash() async throws {
+        defer { tmp.remove() }
+        _ = try file("from/folder/sub/a")
+        _ = try dir("to/folder/sub")
+
+        let result = await Answers().run(.move([at("from/folder")], to: to))
+
+        defer { result.removeTrashed() }
+
+        #expect(result.errors.isEmpty)
+        #expect(tree(from).isEmpty)
+        let steps = result.undo?.steps ?? []
+        #expect(steps.count == 3)
+        #expect(!steps.contains { if case .restoreFromTrash = $0 { true } else { false } })
     }
 
     @Test func mergeIntoKeepsASourceWithSkippedItems() async throws {
