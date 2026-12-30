@@ -102,6 +102,34 @@ struct CrossVolumeMoveTests {
         #expect(result.undo?.steps.count == 1)
     }
 
+    @Test func undoAndRedoOfAMoveAcrossVolumes() async throws {
+        let disk = try DiskImage()
+        defer { disk.remove() }
+        let tmp = try TempDir()
+        defer { tmp.remove() }
+        let folder = try tmp.dir("folder")
+        try tmp.dir("folder/sub")
+        try tmp.file("folder/sub/a", bytes: 10)
+        let expected = tree(folder)
+        let queue = FileOperationQueue()
+        let journal = UndoJournal()
+        let operation = FileOperation.move([folder], to: disk.url)
+        await journal.push(await Answers().run(operation, on: queue).undo, of: operation)
+        let moved = disk.url.appending(path: "folder")
+
+        let undone = await journal.undo(using: queue)
+
+        #expect(undone?.errors.isEmpty == true)
+        #expect(!moved.exists)
+        #expect(tree(folder) == expected)
+
+        let redone = await journal.redo(using: queue, conflicts: { _ in (.skip, false) }, errors: { _ in (.skip, false) })
+
+        #expect(redone?.errors.isEmpty == true)
+        #expect(!folder.exists)
+        #expect(tree(moved) == expected)
+    }
+
     @Test func cancelMidFileKeepsTheSource() async throws {
         let disk = try DiskImage()
         defer { disk.remove() }

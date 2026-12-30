@@ -76,6 +76,97 @@ final class FileOperationEngine {
         )
     }
 
+    // MARK: - Undo
+
+    /// Reverts `record` from its last step to its first, stopping at the first that fails. The
+    /// result's `undo` holds only what this put in the Trash.
+    func revert(_ record: UndoRecord) async -> OperationResult {
+        var cancelled = false
+        do {
+            for step in record.steps { try count(step) }
+            for step in record.steps.reversed() {
+                try checkCancelled()
+                try await revert(step)
+                if !errors.isEmpty { break }
+            }
+        } catch {
+            // A failure cancels too, and is told apart by its entry in `errors`.
+            cancelled = errors.isEmpty
+        }
+        report(force: true)
+        return result(title: record.title, cancelled: cancelled)
+    }
+
+    /// Adds a step to the progress totals: by bytes only if it has to copy.
+    private func count(_ step: UndoStep) throws {
+        switch step {
+        case let .moveBack(from, to), let .restoreFromTrash(from, to):
+            let source = FS.path(from)
+            if let info = FS.info(source), let folder = FS.info(FS.parent(FS.path(to))), info.st_dev != folder.st_dev {
+                let size = try measure(source)
+                totalItems += size.items
+                totalBytes += size.bytes
+            } else {
+                totalItems += 1
+            }
+        case .trashCreated, .renameBack, .recreateFolder:
+            totalItems += 1
+        }
+    }
+
+    private func revert(_ step: UndoStep) async throws {
+        switch step {
+        case let .moveBack(from, to), let .restoreFromTrash(from, to):
+            try await putBack(from, at: to)
+        case let .trashCreated(url):
+            let path = FS.path(url)
+            currentName = FS.name(path)
+            _ = try await attempt(path) { try moveToTrash(path) }
+            finishItem(bytes: 0)
+        case let .renameBack(from, to):
+            let path = FS.path(from)
+            currentName = FS.name(path)
+            let mark = steps.count
+            _ = try await attempt(path) { try renameItem(path, to: FS.name(FS.path(to))) }
+            steps.removeSubrange(mark...)
+            finishItem(bytes: 0)
+        case let .recreateFolder(url):
+            let path = FS.path(url)
+            currentName = FS.name(path)
+            _ = try await attempt(path) {
+                guard let info = FS.info(path) else { return try FS.makeDirectory(path) }
+                guard FS.isDirectory(info) else { throw FS.Failure.posix(EEXIST) }
+            }
+            finishItem(bytes: 0)
+        }
+    }
+
+    /// Moves the item at `url` to `original`, where there must be nothing.
+    private func putBack(_ url: URL, at original: URL) async throws {
+        let source = FS.path(url)
+        let target = FS.path(original)
+        let free: Void? = try await attempt(source) {
+            _ = try FS.existingInfo(source)
+            if FS.info(target) != nil {
+                throw FS.Failure("\u{201C}\(FS.name(target))\u{201D} already exists where this item was.")
+            }
+        }
+        guard free != nil else { return }
+        let stepMark = steps.count
+        let createdMark = created.count
+        let moved = try await place(
+            source, into: FS.parent(target), as: FS.name(target), mode: .move, records: false
+        )
+        // A folder copied across volumes records its items; none of that is wanted here.
+        steps.removeSubrange(stepMark...)
+        created.removeSubrange(createdMark...)
+        if moved {
+            created.append(original)
+        } else if errors.isEmpty {
+            errors.append(OperationError(url: url, message: "The item could not be moved back completely."))
+        }
+    }
+
     // MARK: - Cancellation, errors, progress
 
     private func checkCancelled() throws {
@@ -807,24 +898,26 @@ final class FileOperationEngine {
         totalItems = 1
         let source = FS.path(item)
         currentName = FS.name(source)
-        _ = try await attempt(source) {
-            try validate(newName)
-            let info = try FS.existingInfo(source)
-            let oldName = FS.name(source)
-            guard !newName.utf8.elementsEqual(oldName.utf8) else { return }
-            let target = FS.join(FS.parent(source), newName)
-            if let existing = FS.info(target), FS.isSame(existing, info), newName.lowercased() == oldName.lowercased() {
-                // Only the case changes: the "existing" item is this one.
-                guard Darwin.rename(source, target) == 0 else { throw FS.Failure.posix() }
-            } else {
-                let code = FS.renameExclusively(source, to: target)
-                guard code == 0 else { throw FS.Failure.posix(code) }
-            }
-            let url = FS.url(target, isDirectory: FS.isDirectory(info))
-            created.append(url)
-            steps.append(.renameBack(from: url, to: FS.url(source, isDirectory: FS.isDirectory(info))))
-        }
+        _ = try await attempt(source) { try renameItem(source, to: newName) }
         finishItem(bytes: 0)
+    }
+
+    private func renameItem(_ source: String, to newName: String) throws {
+        try validate(newName)
+        let info = try FS.existingInfo(source)
+        let oldName = FS.name(source)
+        guard !newName.utf8.elementsEqual(oldName.utf8) else { return }
+        let target = FS.join(FS.parent(source), newName)
+        if let existing = FS.info(target), FS.isSame(existing, info), newName.lowercased() == oldName.lowercased() {
+            // Only the case changes: the "existing" item is this one.
+            guard Darwin.rename(source, target) == 0 else { throw FS.Failure.posix() }
+        } else {
+            let code = FS.renameExclusively(source, to: target)
+            guard code == 0 else { throw FS.Failure.posix(code) }
+        }
+        let url = FS.url(target, isDirectory: FS.isDirectory(info))
+        created.append(url)
+        steps.append(.renameBack(from: url, to: FS.url(source, isDirectory: FS.isDirectory(info))))
     }
 
     private func duplicate(_ items: [URL]) async throws {

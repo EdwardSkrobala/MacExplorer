@@ -19,6 +19,18 @@ public actor FileOperationQueue {
     public func run(
         _ operation: FileOperation, conflicts: @escaping ConflictResolver, errors: @escaping ErrorResolver
     ) -> OperationHandle {
+        start(conflicts: conflicts, errors: errors) { await $0.run(operation) }
+    }
+
+    /// Reverts what `record` describes, for `UndoJournal`. Nothing is asked: the first failure stops it.
+    func revert(_ record: UndoRecord) -> OperationHandle {
+        start(conflicts: { _ in (.skip, false) }, errors: { _ in (.cancel, false) }) { await $0.revert(record) }
+    }
+
+    private func start(
+        conflicts: @escaping ConflictResolver, errors: @escaping ErrorResolver,
+        work: @escaping @Sendable (FileOperationEngine) async -> OperationResult
+    ) -> OperationHandle {
         let flag = CancelFlag()
         let (progress, continuation) = AsyncStream.makeStream(
             of: OperationProgress.self, bufferingPolicy: .bufferingNewest(1)
@@ -31,7 +43,7 @@ public actor FileOperationQueue {
                 allowClone: allowClone, hooks: hooks
             )
             defer { continuation.finish() }
-            return await engine.run(operation)
+            return await work(engine)
         }
         return OperationHandle(progress: progress, flag: flag, task: task)
     }
