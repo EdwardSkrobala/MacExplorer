@@ -1,0 +1,21 @@
+{
+  "name": "columns",
+  "open": "$FIXTURES",
+  "steps": [
+    {"assertColumns": {"id": "fileTable", "equals": ["Name", "Date Modified", "Kind", "Size"]}},
+    {"rightClick": {"id": "fileTable", "header": "Name"}},
+    {"chooseMenuItem": "Extension"},
+    {"assertColumns": {"id": "fileTable", "equals": ["Name", "Date Modified", "Kind", "Size", "Extension"]}},
+    {"rightClick": {"id": "fileTable", "header": "Name"}},
+    {"screenshotScreen": "columns-menu"},
+    {"chooseMenuItem": "Kind"},
+    {"assertColumns": {"id": "fileTable", "equals": ["Name", "Date Modified", "Size", "Extension"]}},
+    {"assertRowsInOrder": {"id": "fileTable", "titles": ["Alpha", "Beta", "link-to-Alpha"]}},
+    {"rightClick": {"id": "fileTable", "header": "Name"}},
+    {"chooseMenuItem": "Keep Folders on Top"},
+    {"assertRowsInOrder": {"id": "fileTable", "titles": ["Alpha", "Beta", "broken-link"]}},
+    {"rightClick": {"id": "fileTable", "header": "Name"}},
+    {"chooseMenuItem": "Keep Folders on Top"},
+    {"assertRowsInOrder": {"id": "fileTable", "titles": ["Alpha", "Beta", "link-to-Alpha"]}}
+  ]
+}

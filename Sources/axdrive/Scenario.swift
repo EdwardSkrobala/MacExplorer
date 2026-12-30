@@ -20,6 +20,33 @@ enum StepAction {
     case screenshot(name: String)
     case sleep(ms: Int)
     case shell(String)
+    case mouseClick(Target)
+    case rightClick(Target)
+    case drag(from: Target, to: Target)
+    case chooseMenuItem(String)
+    case assertTitle(id: String, matcher: Matcher)
+    case assertColumns(id: String, titles: [String])
+    case assertRowName(id: String, index: Int, equals: String)
+    case assertRowsInOrder(id: String, titles: [String])
+    case assertRow(id: String, title: String, help: String?)
+    case assertNoRow(id: String, title: String)
+    case screenshotScreen(name: String)
+}
+
+/// Where the mouse goes: an element, one of a table's rows, or one of its column headers.
+struct Target {
+    let id: String
+    let row: String?
+    let header: String?
+
+    init(json: Any?) throws {
+        guard let json = json as? [String: Any], let id = json["id"] as? String else {
+            throw ScenarioError("a mouse target needs \"id\", and may have \"row\" or \"header\"")
+        }
+        self.id = id
+        row = json["row"] as? String
+        header = json["header"] as? String
+    }
 }
 
 enum Matcher {
@@ -52,6 +79,14 @@ struct Step {
             return found
         }
 
+        func fileName() throws -> String {
+            let file = try string()
+            guard !file.contains("/"), !file.contains("..") else {
+                throw ScenarioError("screenshot name \"\(file)\" must not contain \"/\" or \"..\"")
+            }
+            return file
+        }
+
         /// `{"contains": part}` or `{"equals": whole}`.
         func matcher() throws -> Matcher {
             if let part = (value as? [String: Any])?["contains"] as? String { return .contains(part) }
@@ -70,12 +105,26 @@ struct Step {
         case "assertSelectedName": action = .assertSelectedName(id: try field("id"), matcher: try matcher())
         case "assertFocused": action = .assertFocused(id: try string())
         case "assertEnabled": action = .assertEnabled(id: try field("id"), equals: try field("equals"))
-        case "screenshot":
-            let file = try string()
-            guard !file.contains("/"), !file.contains("..") else {
-                throw ScenarioError("screenshot name \"\(file)\" must not contain \"/\" or \"..\"")
-            }
-            action = .screenshot(name: file)
+        case "screenshot": action = .screenshot(name: try fileName())
+        // The window's part of the screen, so that an open menu is in the picture.
+        case "screenshotScreen": action = .screenshotScreen(name: try fileName())
+        case "mouseClick": action = .mouseClick(try Target(json: value))
+        case "rightClick": action = .rightClick(try Target(json: value))
+        case "drag":
+            let ends = value as? [String: Any]
+            action = .drag(from: try Target(json: ends?["from"]), to: try Target(json: ends?["to"]))
+        case "chooseMenuItem": action = .chooseMenuItem(try string())
+        case "assertTitle": action = .assertTitle(id: try field("id"), matcher: try matcher())
+        case "assertColumns": action = .assertColumns(id: try field("id"), titles: try field("equals"))
+        case "assertRowName":
+            action = .assertRowName(id: try field("id"), index: try field("index"), equals: try field("equals"))
+        case "assertRowsInOrder":
+            action = .assertRowsInOrder(id: try field("id"), titles: try field("titles"))
+        case "assertRow":
+            action = .assertRow(
+                id: try field("id"), title: try field("title"), help: (value as? [String: Any])?["help"] as? String
+            )
+        case "assertNoRow": action = .assertNoRow(id: try field("id"), title: try field("title"))
         case "sleepMs":
             guard let ms = value as? Int, ms >= 0 else { throw ScenarioError("sleepMs takes a number of 0 or more") }
             action = .sleep(ms: ms)
@@ -91,6 +140,10 @@ struct Scenario {
     /// Folder passed to the app as `--open`.
     let open: String?
     let steps: [Step]
+    /// Shell commands run before the app is launched.
+    let setup: [String]
+    /// Shell commands run after the app has gone, whether or not the scenario passed.
+    let cleanup: [String]
 
     /// `variables` (for example `$FIXTURES`) are substituted in every string of the file.
     static func load(_ url: URL, variables: [String: String]) throws -> Scenario {
@@ -107,7 +160,10 @@ struct Scenario {
                 throw ScenarioError("step \(index + 1) \(error)")
             }
         }
-        return Scenario(name: name, open: json["open"] as? String, steps: parsed)
+        return Scenario(
+            name: name, open: json["open"] as? String, steps: parsed,
+            setup: json["setup"] as? [String] ?? [], cleanup: json["cleanup"] as? [String] ?? []
+        )
     }
 
     private static func substitute(_ value: Any, _ variables: [String: String]) -> Any {

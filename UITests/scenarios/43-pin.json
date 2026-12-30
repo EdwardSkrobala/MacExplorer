@@ -1,0 +1,26 @@
+{
+  "name": "pin",
+  "setup": ["rm -rf \"$BUILD/pintest\"", "mkdir -p \"$BUILD/pintest/Delta\" \"$BUILD/pintest/Gamma\""],
+  "cleanup": ["rm -rf \"$BUILD/pintest\""],
+  "open": "$BUILD/pintest",
+  "steps": [
+    {"assertRowCount": {"id": "fileTable", "equals": 2}},
+    {"assertNoRow": {"id": "sidebar", "title": "Gamma"}},
+    {"drag": {"from": {"id": "fileTable", "row": "Gamma"}, "to": {"id": "sidebar", "row": "Home"}}},
+    {"assertRow": {"id": "sidebar", "title": "Gamma"}},
+    {"drag": {"from": {"id": "fileTable", "row": "Delta"}, "to": {"id": "sidebar", "row": "Home"}}},
+    {"assertRowsInOrder": {"id": "sidebar", "titles": ["Applications", "Delta", "Gamma"]}},
+    {"drag": {"from": {"id": "sidebar", "row": "Gamma"}, "to": {"id": "sidebar", "row": "Delta"}}},
+    {"assertRowsInOrder": {"id": "sidebar", "titles": ["Applications", "Gamma", "Delta"]}},
+    {"assertValue": {"id": "addressBar", "equals": "$BUILD/pintest"}},
+    {"rightClick": {"id": "sidebar", "row": "Delta"}},
+    {"chooseMenuItem": "Remove from Sidebar"},
+    {"assertNoRow": {"id": "sidebar", "title": "Delta"}},
+    {"shell": "rmdir \"$BUILD/pintest/Gamma\""},
+    {"assertRow": {"id": "sidebar", "title": "Gamma", "help": "Not available"}},
+    {"screenshot": "sidebar-missing-pin"},
+    {"rightClick": {"id": "sidebar", "row": "Gamma"}},
+    {"chooseMenuItem": "Remove from Sidebar"},
+    {"assertNoRow": {"id": "sidebar", "title": "Gamma"}}
+  ]
+}

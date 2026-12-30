@@ -18,6 +18,9 @@ else
     scenarios=(UITests/scenarios/*.json)
 fi
 
+# Should a volume scenario be interrupted, its disk image still goes.
+trap './scripts/ui-volume.sh destroy || true' EXIT
+
 failures=0
 for scenario in "${scenarios[@]}"; do
     "$AXDRIVE" run "$scenario" --app build/MacExplorer.app --fixtures build/fixtures || failures=$((failures + 1))
