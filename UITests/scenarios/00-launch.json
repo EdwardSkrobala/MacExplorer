@@ -1,0 +1,10 @@
+{
+  "name": "launch",
+  "open": "$FIXTURES",
+  "steps": [
+    {"waitFor": "tabStrip", "timeoutMs": 3000},
+    {"waitFor": "navRow"},
+    {"waitFor": "content"},
+    {"screenshot": "launch"}
+  ]
+}

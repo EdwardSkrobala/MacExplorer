@@ -24,7 +24,15 @@ install: app
 	rm -rf ~/Applications/Explorer.app
 	cp -R build/Explorer.app ~/Applications/
 
+fixtures:
+	./scripts/make-fixtures.sh
+
+# make ui-check SCENARIO=00-launch
+ui-check: app fixtures
+	./scripts/ui-check.sh
+
 clean:
+	[ ! -d build/fixtures/Locked ] || chmod 755 build/fixtures/Locked
 	rm -rf build .build
 
-.PHONY: test app run install clean
+.PHONY: test app run install fixtures ui-check clean
