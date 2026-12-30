@@ -23,6 +23,8 @@ import Foundation
 
     /// "--" for what has no size, empty while the metadata is still loading.
     static func size(_ item: FileItem) -> String {
+        // ByteCountFormatter says "Zero KB"; Finder says "Zero bytes".
+        if item.size == 0 { return "Zero bytes" }
         if let size = item.size { return bytes.string(fromByteCount: size) }
         return item.kind.isEmpty ? "" : "--"
     }

@@ -15,7 +15,7 @@ public enum DirectoryLister {
         .fileSizeKey, .contentModificationDateKey, .creationDateKey, .localizedTypeDescriptionKey,
     ])
 
-    /// Lists `folder`, in no particular order.
+    /// Lists `folder`, in no particular order. Fails with `.other` if the current task is cancelled.
     /// Touches the filesystem and blocks: never call on the main thread.
     public static func list(_ folder: URL, showHidden: Bool) throws(ListingError) -> [FileItem] {
         try list(folder, showHidden: showHidden, keys: allKeys)
@@ -41,7 +41,7 @@ public enum DirectoryLister {
     /// Nil if the directory cannot be read this way.
     static func bulkNames(_ folder: URL, showHidden: Bool) -> [FileItem]? {
         let resolved = folder.resolvingSymlinksInPath()
-        let descriptor = open(resolved.path(percentEncoded: false), O_RDONLY | O_DIRECTORY)
+        let descriptor = open(resolved.path(percentEncoded: false), O_RDONLY | O_DIRECTORY | O_CLOEXEC)
         guard descriptor >= 0 else { return nil }
         defer { close(descriptor) }
 
@@ -114,7 +114,11 @@ public enum DirectoryLister {
         } catch {
             throw listingError(error, folder: folder)
         }
-        return contents.map { item(for: $0, in: folder, keys: keys) }
+        // The slow part of a large listing, so a cancelled task stops here.
+        return try contents.map { url throws(ListingError) in
+            guard !Task.isCancelled else { throw .other(folder, "cancelled") }
+            return item(for: url, in: folder, keys: keys)
+        }
     }
 
     private static func item(for url: URL, in folder: URL, keys: Set<URLResourceKey>) -> FileItem {

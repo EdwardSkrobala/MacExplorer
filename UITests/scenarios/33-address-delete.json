@@ -9,6 +9,10 @@
     {"key": "delete"},
     {"assertValue": {"id": "addressField", "equals": "ab"}},
     {"assertValue": {"id": "addressBar", "equals": "$FIXTURES/Alpha"}},
+    {"key": "up", "mods": ["command"]},
+    {"type": "x"},
+    {"assertValue": {"id": "addressField", "equals": "xab"}},
+    {"assertValue": {"id": "addressBar", "equals": "$FIXTURES/Alpha"}},
     {"screenshot": "address-edit"}
   ]
 }

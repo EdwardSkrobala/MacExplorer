@@ -38,7 +38,7 @@ class TextCellView: NSTableCellView {
 /// 16 pt icon and name.
 final class NameCellView: TextCellView {
     private let icon = NSImageView()
-    private var path = ""
+    private var iconKey: IconCache.Key?
 
     init(identifier: NSUserInterfaceItemIdentifier) {
         super.init(identifier: identifier, leading: 24)
@@ -59,17 +59,17 @@ final class NameCellView: TextCellView {
 
     func configure(_ item: FileItem, icons: IconCache) {
         label.stringValue = item.name
-        let path = item.url.path(percentEncoded: false)
-        self.path = path
-        if let cached = icons.cachedIcon(for: path) {
+        let key = IconCache.Key(item)
+        iconKey = key
+        if let cached = icons.cachedIcon(for: key) {
             icon.image = cached
             return
         }
         icon.image = item.isDirectory ? icons.folderPlaceholder : icons.filePlaceholder
         Task {
-            let loaded = await icons.icon(for: path)
+            let loaded = await icons.icon(for: key)
             // The cell may show another row by now.
-            if self.path == path { icon.image = loaded }
+            if iconKey == key { icon.image = loaded }
         }
     }
 }

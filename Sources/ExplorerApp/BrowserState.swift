@@ -1,5 +1,6 @@
 import AppKit
 import ExplorerCore
+import os
 
 /// Per-window model: where we are and what is listed there. Views follow through `onChange`.
 @MainActor final class BrowserState {
@@ -36,6 +37,11 @@ import ExplorerCore
     /// The user tried to open a symlink whose target is gone. The window that owns us says so.
     var onBrokenLink: (() -> Void)?
 
+    private static let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "Explorer", category: "browser")
+
+    /// The running load's two listing passes, cancelled when another load supersedes them.
+    private var listings: [Task<Result<[FileItem], ListingError>, Never>] = []
+
     /// False in UI tests, which must not depend on or change the user's settings.
     private let persists: Bool
     /// Bumped by every load, so a slow one cannot overwrite a newer one.
@@ -67,6 +73,7 @@ import ExplorerCore
     /// Lists the current folder off the main thread in two concurrent passes: names, so the folder
     /// paints quickly, and the same entries with their metadata. They are applied in that order.
     func reload() {
+        listings.forEach { $0.cancel() }
         generation += 1
         let generation = generation
         let folder = history.current
@@ -83,7 +90,11 @@ import ExplorerCore
             await Self.list(folder, showHidden: showHidden, sort: sort, detailed: true)
         }
 
+        listings = [names, full].compactMap { $0 }
+
         Task {
+            // A finished task holds on to its result, so let go of the handles.
+            defer { if generation == self.generation { listings = [] } }
             if let names {
                 guard await apply(await names.value, of: folder, sortedBy: sort, generation: generation) else { return }
                 onListed?(false)
@@ -98,8 +109,8 @@ import ExplorerCore
             onBrokenLink?()
         } else if item.isDirectory {
             navigate(to: item.url)
-        } else {
-            NSWorkspace.shared.open(item.url)
+        } else if !NSWorkspace.shared.open(item.url) {
+            Self.log.error("could not open \(item.url.path, privacy: .private)")
         }
     }
 
@@ -157,9 +168,12 @@ import ExplorerCore
         _ folder: URL, showHidden: Bool, sort: FileSortDescriptor, detailed: Bool
     ) async -> Result<[FileItem], ListingError> {
         do throws(ListingError) {
+            // A superseded load's result is thrown away, so stop as soon as it shows.
+            guard !Task.isCancelled else { throw .other(folder, "cancelled") }
             let items = detailed
                 ? try DirectoryLister.list(folder, showHidden: showHidden)
                 : try DirectoryLister.listNames(folder, showHidden: showHidden)
+            guard !Task.isCancelled else { throw .other(folder, "cancelled") }
             return .success(items.sorted(by: sort))
         } catch {
             return .failure(error)

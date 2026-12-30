@@ -1,6 +1,6 @@
 import AppKit
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
+@MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
     private let options: LaunchOptions
     private var browser: BrowserWindowController?
 
@@ -33,15 +33,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
 
     private func makeMainMenu() -> NSMenu {
-        let appMenu = NSMenu()
-        appMenu.addItem(withTitle: "Quit Explorer", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-        let appItem = NSMenuItem()
-        appItem.submenu = appMenu
-        let editItem = NSMenuItem()
-        editItem.submenu = makeEditMenu()
+        let windowMenu = makeWindowMenu()
         let menu = NSMenu()
-        menu.addItem(appItem)
-        menu.addItem(editItem)
+        for submenu in [makeAppMenu(), makeEditMenu(), windowMenu] {
+            let item = NSMenuItem()
+            item.submenu = submenu
+            menu.addItem(item)
+        }
+        NSApp.windowsMenu = windowMenu
+        return menu
+    }
+
+    private func makeAppMenu() -> NSMenu {
+        let menu = NSMenu()
+        menu.addItem(withTitle: "Hide Explorer", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        let others = menu.addItem(
+            withTitle: "Hide Others", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h"
+        )
+        others.keyEquivalentModifierMask = [.command, .option]
+        menu.addItem(
+            withTitle: "Show All", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: ""
+        )
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Quit Explorer", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        return menu
+    }
+
+    private func makeWindowMenu() -> NSMenu {
+        let menu = NSMenu(title: "Window")
+        menu.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        menu.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+        menu.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         return menu
     }
 

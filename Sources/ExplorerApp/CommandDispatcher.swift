@@ -24,6 +24,8 @@ import ExplorerCore
            !worksWhileTyping(command) {
             return false
         }
+        // ⌘↑ is goUp, but in a text input it moves the caret.
+        if firstResponderIsTextInput, command == .goUp { return false }
         // Holding Return must not open one folder after another.
         if command == .openSelection, event.isARepeat { return true }
         handler()

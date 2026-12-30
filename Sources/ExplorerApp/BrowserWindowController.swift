@@ -38,6 +38,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         }
         state.onReveal = { [weak self] in self?.fileTable.select($0) }
         state.onBrokenLink = { [weak self] in self?.showBrokenLinkAlert() }
+        fileTable.confirmOpen = { [weak self] in self?.confirmOpening($0, proceed: $1) }
         setUpCommands()
         if let bench = BenchProbe() {
             bench.navigate = { [weak state] in state?.navigate(to: $0) }
@@ -113,6 +114,17 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         let alert = NSAlert()
         alert.messageText = "The item can't be opened because the original can't be found."
         alert.beginSheetModal(for: window) { [weak self] _ in self?.isShowingAlert = false }
+    }
+
+    private func confirmOpening(_ count: Int, proceed: @escaping () -> Void) {
+        guard let window, window.attachedSheet == nil else { return }
+        let alert = NSAlert()
+        alert.messageText = "Open \(count) items?"
+        alert.addButton(withTitle: "Open")
+        alert.addButton(withTitle: "Cancel")
+        alert.beginSheetModal(for: window) { response in
+            if response == .alertFirstButtonReturn { proceed() }
+        }
     }
 
     private func showLocation() {

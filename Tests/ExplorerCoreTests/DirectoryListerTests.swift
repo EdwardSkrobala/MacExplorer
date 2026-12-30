@@ -33,6 +33,20 @@ private func items(in folder: URL, showHidden: Bool = false) throws -> [String: 
         #expect(!file.kind.isEmpty)
     }
 
+    @Test func cancelledTaskStopsListing() async throws {
+        let tmp = try TempDir()
+        defer { tmp.remove() }
+        try tmp.file("a.txt")
+        let folder = tmp.url
+
+        let listing = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try DirectoryLister.list(folder, showHidden: false)
+        }
+
+        await #expect(throws: ListingError.other(folder, "cancelled")) { try await listing.value }
+    }
+
     @Test func hidesDotFilesUnlessShowHidden() throws {
         let tmp = try TempDir()
         defer { tmp.remove() }

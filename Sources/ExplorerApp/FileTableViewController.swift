@@ -10,6 +10,10 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
     private let icons = IconCache()
     /// True while something else, such as the address field, must not lose focus to a new listing.
     var holdsFocusElsewhere: () -> Bool = { false }
+    /// Asks whether to open that many items, and calls `proceed` if so.
+    var confirmOpen: (_ count: Int, _ proceed: @escaping () -> Void) -> Void = { _, proceed in proceed() }
+    /// More than this at once is confirmed first.
+    private static let unconfirmedOpenLimit = 15
 
     /// What the table shows; `state` may be ahead of it until `update()`.
     private var items: [FileItem] = []
@@ -72,7 +76,9 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
         }
         table.style = .inset
         table.rowSizeStyle = .custom
-        table.rowHeight = 22
+        // Finder's list view pitches rows 20 pt apart.
+        table.rowHeight = 20
+        table.intercellSpacing.height = 0
         table.usesAlternatingRowBackgroundColors = true
         table.allowsMultipleSelection = true
         table.allowsTypeSelect = true
@@ -178,8 +184,14 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
         // While the next folder loads, the rows still belong to the previous one.
         guard folder == state.history.current else { return }
         let selected = table.selectedRowIndexes.map { items[$0] }
-        for item in selected where !item.isDirectory { state.open(item) }
-        if let directory = selected.first(where: \.isDirectory) { state.open(directory) }
+        let files = selected.filter { !$0.isDirectory }
+        let toOpen = files + selected.filter(\.isDirectory).prefix(1)
+        let open = { [state] in toOpen.forEach(state.open) }
+        if toOpen.count > Self.unconfirmedOpenLimit {
+            confirmOpen(toOpen.count, open)
+        } else {
+            open()
+        }
     }
 
     @objc private func openClickedRow() {

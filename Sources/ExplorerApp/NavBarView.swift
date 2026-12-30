@@ -40,7 +40,8 @@ final class NavBarView: NSVisualEffectView {
             button.action = action
         }
 
-        // Inert until search exists.
+        // Disabled until search exists.
+        searchField.isEnabled = false
         searchField.placeholderString = "Search"
         searchField.setAccessibilityIdentifier("searchField")
 
