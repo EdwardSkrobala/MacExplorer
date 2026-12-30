@@ -1,0 +1,20 @@
+{
+  "name": "address",
+  "open": "$FIXTURES",
+  "steps": [
+    {"waitFor": "fileTable"},
+    {"key": "l", "mods": ["command"]},
+    {"assertFocused": "addressField"},
+    {"assertValue": {"id": "addressField", "equals": "$FIXTURES"}},
+    {"type": "Alpha/Nested"},
+    {"key": "return"},
+    {"assertValue": {"id": "addressBar", "equals": "$FIXTURES/Alpha/Nested"}},
+    {"assertFocused": "fileTable"},
+    {"key": "d", "mods": ["option"]},
+    {"assertFocused": "addressField"},
+    {"type": "~/"},
+    {"key": "return"},
+    {"assertValue": {"id": "addressBar", "equals": "$HOME"}},
+    {"assertFocused": "fileTable"}
+  ]
+}

@@ -8,8 +8,9 @@ import ExplorerCore
     private(set) var listingError: ListingError?
     /// The folder `items` and `listingError` belong to. Lags `history.current` while it loads.
     private(set) var listedFolder: URL?
-    /// The folder the last navigation left, to be selected if the new one contains it.
-    private(set) var cameFrom: URL?
+    /// What to select in a newly listed folder if it is there: the folder just left, or the
+    /// file asked for.
+    private(set) var selectionHint: URL?
 
     var sort: FileSortDescriptor {
         didSet {
@@ -28,6 +29,8 @@ import ExplorerCore
     }
 
     var onChange: (() -> Void)?
+    /// A file to select in the folder that is already listed.
+    var onReveal: ((URL) -> Void)?
     /// The user tried to open a symlink whose target is gone. The window that owns us says so.
     var onBrokenLink: (() -> Void)?
 
@@ -50,6 +53,14 @@ import ExplorerCore
     func goBack() { move { _ = $0.goBack() } }
     func goForward() { move { _ = $0.goForward() } }
     func goUp() { move { _ = $0.goUp() } }
+
+    /// Shows the folder containing `file`, with the file selected.
+    func reveal(_ file: URL) {
+        navigate(to: file.deletingLastPathComponent())
+        selectionHint = file
+        // Otherwise the listing is still to come, and selects it then.
+        if listedFolder == history.current { onReveal?(file) }
+    }
 
     /// Lists the current folder off the main thread in two concurrent passes: names, so the folder
     /// paints quickly, and the same entries with their metadata. They are applied in that order.
@@ -86,7 +97,7 @@ import ExplorerCore
         let previous = history.current
         change(&history)
         guard history.current != previous else { return }
-        cameFrom = previous
+        selectionHint = previous
         onChange?()
         reload()
     }

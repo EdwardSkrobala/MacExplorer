@@ -5,8 +5,7 @@ import ExplorerCore
 final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     private let tabStrip = TabStripView()
     private let content = NSBox()
-    /// Stands in for the address bar: the current path as plain text.
-    private let addressBar = NSTextField(labelWithString: "")
+    private let addressBar = AddressBarView()
     private let navBar: NavBarView
     private let dispatcher = CommandDispatcher(bindings: .defaults)
     private var keyMonitor: Any?
@@ -37,6 +36,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             self?.showLocation()
             self?.fileTable.update()
         }
+        state.onReveal = { [weak self] in self?.fileTable.select($0) }
         state.onBrokenLink = { [weak self] in self?.showBrokenLinkAlert() }
         setUpCommands()
         state.reload()
@@ -67,12 +67,18 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         navBar.onUp = { [weak self] in self?.state.goUp() }
         navBar.onSelectRecent = { [weak self] in self?.state.navigate(to: $0) }
 
-        // `editAddress` has no handler until there is an address field to edit.
+        addressBar.onNavigate = { [weak self] in self?.state.navigate(to: $0) }
+        addressBar.onRevealFile = { [weak self] in self?.state.reveal($0) }
+        addressBar.onFocusContent = { [weak self] in self?.fileTable.focus() }
+        addressBar.showsHidden = { [weak self] in self?.state.showHidden ?? false }
+        fileTable.holdsFocusElsewhere = { [weak self] in self?.addressBar.isEditing ?? false }
+
         dispatcher.handlers = [
             .goBack: { [weak self] in self?.state.goBack() },
             .goForward: { [weak self] in self?.state.goForward() },
             .goUp: { [weak self] in self?.state.goUp() },
             .openSelection: { [weak self] in self?.fileTable.openSelection() },
+            .editAddress: { [weak self] in self?.addressBar.beginEditing() },
             .refresh: { [weak self] in self?.state.reload() },
         ]
         dispatcher.isAvailable = { [weak self] command in
@@ -106,7 +112,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         let title = folder.folderTitle(rootName: navBar.rootName)
         window?.title = title
         tabStrip.title = title
-        addressBar.stringValue = folder.standardizedFileURL.path
+        addressBar.show(folder)
         navBar.update(state.history)
     }
 
@@ -134,10 +140,6 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         root.addSubview(separator)
 
         content.contentView = fileTable.view
-
-        addressBar.lineBreakMode = .byTruncatingHead
-        addressBar.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        addressBar.setAccessibilityIdentifier("addressBar")
 
         NSLayoutConstraint.activate([
             separator.leadingAnchor.constraint(equalTo: root.leadingAnchor),

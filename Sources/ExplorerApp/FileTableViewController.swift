@@ -129,10 +129,18 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
         }
     }
 
-    /// The folder we came from if it is here, else the first row.
+    /// The hinted item if it is here, else the first row.
     private func selectDefaultRow() {
         guard !items.isEmpty else { return }
-        let row = state.cameFrom.flatMap(row(of:)) ?? 0
+        select(row: state.selectionHint.flatMap(row(of:)) ?? 0)
+    }
+
+    /// Selects the file at `url`, if it is listed.
+    func select(_ url: URL) {
+        if let row = row(of: url) { select(row: row) }
+    }
+
+    private func select(row: Int) {
         table.selectRowIndexes([row], byExtendingSelection: false)
         table.scrollRowToVisible(row)
     }
@@ -155,6 +163,11 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
     }
 
     var isFocused: Bool { view.window?.firstResponder === table }
+
+    /// Gives the table focus, or nothing if it is hidden behind an error.
+    func focus() {
+        view.window?.makeFirstResponder(state.listingError == nil ? table : nil)
+    }
 
     /// Opens every selected file, then enters the first selected folder.
     func openSelection() {

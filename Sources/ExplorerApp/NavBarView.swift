@@ -54,7 +54,8 @@ final class NavBarView: NSVisualEffectView {
         NSLayoutConstraint.activate([
             buttons.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
             addressBar.leadingAnchor.constraint(equalTo: buttons.trailingAnchor, constant: 12),
-            addressBar.trailingAnchor.constraint(lessThanOrEqualTo: searchField.leadingAnchor, constant: -12),
+            addressBar.trailingAnchor.constraint(equalTo: searchField.leadingAnchor, constant: -12),
+            addressBar.heightAnchor.constraint(equalToConstant: 28),
             searchField.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
             searchField.widthAnchor.constraint(equalToConstant: 220),
         ])
