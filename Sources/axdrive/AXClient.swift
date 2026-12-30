@@ -138,6 +138,20 @@ struct AXClient {
         outsideMenuBar(role: kAXMenuItemRole) { self.title($0) == title }
     }
 
+    /// The item of the menu bar at `path`, found and pressed without opening the menus.
+    func menuBarItem(_ path: [String]) -> AXUIElement? {
+        var current = element(app, kAXMenuBarAttribute)
+        for title in path {
+            // An item holds its submenu in an AXMenu, which has no title of its own.
+            let items = current.map { elements($0, kAXChildrenAttribute) } ?? []
+            let below = items.flatMap {
+                attribute($0, kAXRoleAttribute) as? String == kAXMenuRole ? elements($0, kAXChildrenAttribute) : [$0]
+            }
+            current = below.first { self.title($0) == title }
+        }
+        return current
+    }
+
     var hasOpenMenu: Bool { outsideMenuBar(role: kAXMenuRole) { _ in true } != nil }
 
     private func outsideMenuBar(role wanted: String, where matches: (AXUIElement) -> Bool) -> AXUIElement? {

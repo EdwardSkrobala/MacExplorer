@@ -111,6 +111,43 @@ import ExplorerCore
         }
     }
 
+    func newFile(from template: URL, _ target: OperationsTarget) {
+        let name = TemplatesMenu.newName(for: template)
+        create(.createFile(in: target.state.history.current, name: name, template: template), in: target)
+    }
+
+    func compress(_ target: OperationsTarget, format: ArchiveFormat) {
+        let urls = target.table.selectedItems.map(\.url)
+        guard target.table.isListingCurrent, !urls.isEmpty else { return }
+        performSelectingResult(.compress(urls, format: format), in: target)
+    }
+
+    func extract(_ target: OperationsTarget) {
+        guard target.table.isListingCurrent, let archive = target.table.selectedItems.first else { return }
+        performSelectingResult(.extract(archive.url), in: target)
+    }
+
+    /// One selected folder goes into one the user picks; of two, one goes into the other.
+    func mergeInto(_ target: OperationsTarget) {
+        let urls = target.table.selectedItems.map(\.url)
+        // The source is emptied and trashed, so it has to be the user's own choice.
+        guard target.table.isListingCurrent, let first = urls.first, mayRemoveSelection(target) else { return }
+        let apply: (URL, URL) -> Void = { [self] in merge($0, into: $1, target) }
+        if urls.count == 2 {
+            MergeSheet.present(first, urls[1], in: target.window, merge: apply)
+        } else {
+            MergeSheet.chooseTarget(for: first, in: target.window, merge: apply)
+        }
+    }
+
+    private func performSelectingResult(_ operation: FileOperation, in target: OperationsTarget) {
+        let ticket = target.table.selectionTicket
+        Task {
+            let result = await perform(operation, in: target)
+            target.table.selectWhenListed(result.created, ticket: ticket)
+        }
+    }
+
     /// Moves the contents of `source` into `destination`, asking about names both have.
     func merge(_ source: URL, into destination: URL, _ target: OperationsTarget) {
         Task { _ = await perform(.mergeInto(source: source, target: destination), in: target) }

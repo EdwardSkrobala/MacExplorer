@@ -1,0 +1,26 @@
+{
+  "name": "new-from-template",
+  "env": {"EXPLORER_TEMPLATES_DIR": "$BUILD/opsfixtures/.templates"},
+  "open": "$BUILD/opsfixtures",
+  "steps": [
+    {"assertRowCount": {"id": "fileTable", "equals": 4}},
+    {"menuBar": ["File", "New", "Markdown Document"]},
+    {"assertFocused": "renameField"},
+    {"assertValue": {"id": "renameField", "equals": "Markdown Document.md"}},
+    {"type": "notes"},
+    {"key": "return"},
+    {"assertSelectedName": {"id": "fileTable", "equals": "notes.md"}},
+    {"shell": "test \"$(cat \"$BUILD/opsfixtures/notes.md\")\" = '# '"},
+    {"menuBar": ["File", "New", "Text Document"]},
+    {"assertFocused": "renameField"},
+    {"assertValue": {"id": "renameField", "equals": "New Text Document.txt"}},
+    {"key": "escape"},
+    {"menuBar": ["File", "New", "Rich Text Document"]},
+    {"assertFocused": "renameField"},
+    {"assertValue": {"id": "renameField", "equals": "Rich Text Document.rtf"}},
+    {"key": "escape"},
+    {"menuBar": ["File", "New", "Open Templates Folder"]},
+    {"assertRow": {"id": "fileTable", "title": "Markdown Document.md"}},
+    {"assertRowCount": {"id": "fileTable", "equals": 3}}
+  ]
+}

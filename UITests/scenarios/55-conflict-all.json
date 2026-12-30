@@ -5,12 +5,16 @@
     "cd build/opsfixtures && echo new-alpha > mxops-incoming/mxops-alpha.txt && echo new-beta > mxops-incoming/mxops-beta.txt && echo stays > mxops-incoming/mxops-new.txt",
     "cd build/opsfixtures && echo old-alpha > mxops-target/mxops-alpha.txt && echo old-beta > mxops-target/mxops-beta.txt && echo old-new > mxops-target/mxops-new.txt"
   ],
-  "env": {
-    "EXPLORER_UI_MERGE_SOURCE": "$BUILD/opsfixtures/mxops-incoming",
-    "EXPLORER_UI_MERGE_TARGET": "$BUILD/opsfixtures/mxops-target"
-  },
   "open": "$BUILD/opsfixtures",
   "steps": [
+    {"assertRowCount": {"id": "fileTable", "equals": 6}},
+    {"clickRow": {"id": "fileTable", "title": "mxops-incoming"}},
+    {"key": "down", "mods": ["shift"]},
+    {"menuBar": ["File", "Merge Into…"]},
+    {"waitFor": "mergeConfirm"},
+    {"click": "mergeSwap"},
+    {"click": "mergeSwap"},
+    {"click": "mergeConfirm"},
     {"waitFor": "conflictApplyToAll"},
     {"click": "conflictApplyToAll"},
     {"click": "conflictSkip"},

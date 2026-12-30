@@ -304,6 +304,15 @@ struct Runner {
             guard let item, client.press(item) else { throw ScenarioError("cannot choose \(title)") }
             // A menu fades out, and another cannot open until it has.
             usleep(800_000)
+        case .menuBar(let path):
+            try stayActive()
+            var item: AXUIElement?
+            try eventually(step.timeoutMs) { _ in
+                item = client.menuBarItem(path)
+                return item == nil ? "the menu bar has no \(path.joined(separator: " > "))" : nil
+            }
+            guard let item, client.press(item) else { throw ScenarioError("cannot choose \(path)") }
+            settle()
         case .assertTitle(let id, let matcher):
             try expect(id) { matcher.complaint("title of \(id)", client.title($0)) }
         case .assertColumns(let id, let titles):

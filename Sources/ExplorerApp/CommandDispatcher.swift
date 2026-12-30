@@ -37,9 +37,11 @@ import ExplorerCore
     private static let functionKeys: Set<String> = ["f5"]
     private static let fileCommands: Set<Command> = [
         .moveToTrash, .deletePermanently, .rename, .newFolder, .newTextDocument, .duplicate, .undo, .redo,
+        .compress, .extract, .mergeInto,
     ]
     private static let oncePerPress: Set<Command> = [
         .openSelection, .moveToTrash, .deletePermanently, .rename, .newFolder, .newTextDocument, .duplicate,
+        .compress, .extract, .mergeInto,
     ]
 }
 

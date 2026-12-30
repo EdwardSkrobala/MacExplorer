@@ -37,7 +37,7 @@ import Testing
     }
 
     @Test func conflictCheckboxCountsOnlyWhatIsKnown() {
-        #expect(ConflictSheet.applyToAllTitle(remaining: 3) == "Do this for all remaining conflicts (3)")
+        #expect(ConflictSheet.applyToAllTitle(remaining: 3) == "Do this for all remaining conflicts (3 remaining items)")
         #expect(ConflictSheet.applyToAllTitle(remaining: 0) == "Do this for all remaining conflicts")
     }
 
@@ -71,19 +71,52 @@ import Testing
         #expect(BatchRenameSheet.note(fine[0]) == nil)
     }
 
-    @Test func cancellingARunBeforeItStartsCancelsItsHandle() {
+    @Test func cancellingARunIsRemembered() {
         let run = OperationRun(title: "", window: NSWindow())
         run.cancel()
         #expect(run.isCancelled)
     }
 
     @Test func uiTestSettingsNeedUITestMode() {
-        let env = ["EXPLORER_UI_COPY_RATE": "10", "EXPLORER_UI_MERGE_SOURCE": "/a", "EXPLORER_UI_MERGE_TARGET": "/b"]
+        let env = ["EXPLORER_UI_COPY_RATE": "10", "EXPLORER_TEMPLATES_DIR": "/tmp/mine"]
         let plain = LaunchOptions.parse([], env: env)
         #expect(plain.copyRate == nil)
-        #expect(plain.merge == nil)
+        #expect(plain.templatesDirectory == Templates.defaultDirectory)
         let test = LaunchOptions.parse([], env: env.merging(["EXPLORER_UI_TEST": "1"]) { $1 })
         #expect(test.copyRate == 10)
-        #expect(test.merge?.target.lastPathComponent == "b")
+        #expect(test.templatesDirectory.lastPathComponent == "mine")
+        let unnamed = LaunchOptions.parse([], env: ["EXPLORER_UI_TEST": "1"])
+        #expect(unnamed.templatesDirectory != Templates.defaultDirectory)
+    }
+
+    @Test func aPutAwayWindowStillTakesTheQuestion() {
+        func shown(_ window: Bool, visible: Bool = false, mini: Bool = false, hidden: Bool = false)
+            -> OperationAlert.Presentation {
+            OperationAlert.presentation(
+                hasWindow: window, isVisible: visible, isMiniaturized: mini, isAppHidden: hidden
+            )
+        }
+        #expect(shown(true, visible: true) == .sheet)
+        #expect(shown(true, mini: true) == .sheet)
+        #expect(shown(true, hidden: true) == .sheet)
+        // Closed, or gone: asked without a window, never answered for the user.
+        #expect(shown(true) == .appModal)
+        #expect(shown(false, hidden: true) == .appModal)
+    }
+
+    @Test func onlyTheTextTemplateIsRenamed() {
+        #expect(TemplatesMenu.newName(for: url("/t/Text Document.txt")) == "New Text Document.txt")
+        #expect(TemplatesMenu.newName(for: url("/t/Markdown Document.md")) == nil)
+    }
+
+    @Test func archiveOperationsSayWhatTheyDo() {
+        #expect(ProgressText.title(.compress([url("/t/a"), url("/t/b")], format: .zip)) == "Compressing 2 items")
+        #expect(ProgressText.title(.extract(url("/t/a.zip"))) == "Extracting \u{201C}a.zip\u{201D}")
+        let unknown = OperationProgress(
+            completedBytes: 0, totalBytes: 100, completedItems: 0, totalItems: 1, currentName: "", eta: nil,
+            isIndeterminate: true
+        )
+        #expect(ProgressText.fraction(unknown) == nil)
+        #expect(ProgressText.detail(unknown) == Formatters.size(bytes: 100))
     }
 }

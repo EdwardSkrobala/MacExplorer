@@ -1,3 +1,4 @@
+import ExplorerCore
 import Foundation
 
 struct LaunchOptions {
@@ -13,9 +14,9 @@ struct LaunchOptions {
     /// `EXPLORER_UI_COPY_RATE=<bytes per second>`, in UI tests only: copies are slowed to it, and
     /// nothing is cloned.
     var copyRate: Int?
-    /// `EXPLORER_UI_MERGE_SOURCE` and `EXPLORER_UI_MERGE_TARGET`, in UI tests only: a merge to
-    /// start with, as nothing in the app merges folders yet.
-    var merge: (source: URL, target: URL)?
+    /// Where New finds its templates. A UI test never uses the user's folder:
+    /// `EXPLORER_TEMPLATES_DIR` names one, else a temporary one does.
+    var templatesDirectory = Templates.defaultDirectory
 
     static func parse(_ args: [String], env: [String: String]) -> LaunchOptions {
         var openPath: URL?
@@ -30,11 +31,10 @@ struct LaunchOptions {
         )
         if uiTest {
             options.copyRate = env["EXPLORER_UI_COPY_RATE"].flatMap(Int.init)
-            if let source = env["EXPLORER_UI_MERGE_SOURCE"], let target = env["EXPLORER_UI_MERGE_TARGET"] {
-                options.merge = (
-                    URL(filePath: source, directoryHint: .isDirectory), URL(filePath: target, directoryHint: .isDirectory)
-                )
-            }
+            let temporary = FileManager.default.temporaryDirectory
+                .appending(path: "MacExplorer-uitest-templates", directoryHint: .isDirectory)
+            options.templatesDirectory = env[Templates.environmentKey]?.isEmpty == false
+                ? Templates.directory(environment: env) : temporary
         }
         return options
     }

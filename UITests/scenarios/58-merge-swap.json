@@ -1,0 +1,24 @@
+{
+  "name": "merge-swap",
+  "setup": [
+    "cd build/opsfixtures && mkdir mxops-incoming mxops-target",
+    "cd build/opsfixtures && echo in > mxops-incoming/mxops-in.txt && echo out > mxops-target/mxops-out.txt"
+  ],
+  "cleanup": ["rmdir \"$HOME/.Trash/mxops-target\" 2>/dev/null || true"],
+  "open": "$BUILD/opsfixtures",
+  "steps": [
+    {"assertRowCount": {"id": "fileTable", "equals": 6}},
+    {"clickRow": {"id": "fileTable", "title": "mxops-incoming"}},
+    {"key": "down", "mods": ["shift"]},
+    {"menuBar": ["File", "Merge Into\u2026"]},
+    {"waitFor": "mergeConfirm"},
+    {"click": "mergeSwap"},
+    {"screenshot": "merge-sheet"},
+    {"click": "mergeConfirm"},
+    {"assertNoRow": {"id": "fileTable", "title": "mxops-target"}},
+    {"shell": "cd \"$BUILD/opsfixtures\" && test -e mxops-incoming/mxops-in.txt && test -e mxops-incoming/mxops-out.txt && test ! -e mxops-target"},
+    {"key": "z", "mods": ["command"]},
+    {"assertRow": {"id": "fileTable", "title": "mxops-target"}},
+    {"shell": "cd \"$BUILD/opsfixtures\" && test -e mxops-target/mxops-out.txt && test ! -e mxops-incoming/mxops-out.txt"}
+  ]
+}

@@ -24,6 +24,7 @@ enum StepAction {
     case rightClick(Target)
     case drag(from: Target, to: Target)
     case chooseMenuItem(String)
+    case menuBar([String])
     case assertTitle(id: String, matcher: Matcher)
     case assertColumns(id: String, titles: [String])
     case assertRowName(id: String, index: Int, equals: String)
@@ -115,6 +116,11 @@ struct Step {
         case "drag":
             let ends = value as? [String: Any]
             action = .drag(from: try Target(json: ends?["from"]), to: try Target(json: ends?["to"]))
+        case "menuBar":
+            guard let path = value as? [String], path.count > 1 else {
+                throw ScenarioError("menuBar takes a menu and the titles down to an item")
+            }
+            action = .menuBar(path)
         case "chooseMenuItem": action = .chooseMenuItem(try string())
         case "assertTitle": action = .assertTitle(id: try field("id"), matcher: try matcher())
         case "assertColumns": action = .assertColumns(id: try field("id"), titles: try field("equals"))

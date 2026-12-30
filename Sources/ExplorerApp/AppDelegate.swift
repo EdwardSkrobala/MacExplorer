@@ -6,11 +6,13 @@ import ExplorerCore
     private var browser: BrowserWindowController?
     /// One for the app, so that Undo covers what was done in any window.
     private let operations: OperationsController
+    private let templates: TemplatesMenu
 
     init(options: LaunchOptions) {
         self.options = options
         let queue = options.copyRate.map(FileOperationQueue.init(copyBytesPerSecondForTesting:)) ?? FileOperationQueue()
         operations = OperationsController(playsSounds: !options.uiTest, queue: queue)
+        templates = TemplatesMenu(directory: options.templatesDirectory)
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -39,7 +41,7 @@ import ExplorerCore
         browser.showWindow(nil)
         NSApp.activate()
         self.browser = browser
-        if let merge = options.merge { browser.mergeForUITest(merge.source, into: merge.target) }
+        templates.load()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -99,7 +101,7 @@ import ExplorerCore
         }
         add("New Folder", #selector(BrowserWindowController.menuNewFolder), to: menu, key: "n",
             modifiers: [.command, .shift])
-        add("Text Document", #selector(BrowserWindowController.menuNewTextDocument), to: submenu("New"))
+        menu.addItem(withTitle: "New", action: nil, keyEquivalent: "").submenu = templates.menu
         menu.addItem(.separator())
         add("Duplicate", #selector(BrowserWindowController.menuDuplicate), to: menu, key: "d")
         let f2 = String(UnicodeScalar(UInt16(NSF2FunctionKey)).map(Character.init) ?? " ")

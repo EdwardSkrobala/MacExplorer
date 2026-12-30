@@ -218,6 +218,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
             .rename: { [weak self] in self?.withTarget { self?.operations.rename($0) } },
             .newFolder: { [weak self] in self?.withTarget { self?.operations.newFolder($0) } },
             .newTextDocument: { [weak self] in self?.withTarget { self?.operations.newTextDocument($0) } },
+            .compress: { [weak self] in self?.compress(.zip) },
+            .extract: { [weak self] in self?.withTarget { self?.operations.extract($0) } },
+            .mergeInto: { [weak self] in self?.withTarget { self?.operations.mergeInto($0) } },
             .undo: { [weak self] in self?.withTarget { self?.operations.undo($0) } },
             .redo: { [weak self] in self?.withTarget { self?.operations.redo($0) } },
         ]
@@ -249,11 +252,6 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         if let target { work(target) }
     }
 
-    /// UI checks only: nothing in the app merges folders yet, which is what asks about conflicts.
-    func mergeForUITest(_ source: URL, into destination: URL) {
-        withTarget { operations.merge(source, into: destination, $0) }
-    }
-
     private func setUpFileOperations() {
         operations.onBusyChange = { [weak statusBar] in statusBar?.showWorking($0) }
         fileTable.onRename = { [weak self] url, typed in
@@ -276,11 +274,26 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
             fileTable.isFocused && window?.attachedSheet == nil
         case .newFolder, .newTextDocument:
             fileTable.isListingCurrent && !(window?.firstResponder is NSText) && window?.attachedSheet == nil
-        case .compress, .extract, .mergeInto:
-            false
+        case .compress:
+            canActOnSelection
+        case .extract:
+            canActOnSelection && fileTable.selectedItems.count == 1
+                && fileTable.selectedItems.allSatisfy { !$0.isDirectory && ArchiveService.isArchive($0.url) }
+        case .mergeInto:
+            canActOnSelection && (1...2).contains(fileTable.selectedItems.count)
+                && fileTable.selectedItems.allSatisfy { $0.isDirectory && !$0.isSymlink }
         default:
             true
         }
+    }
+
+    private var canActOnSelection: Bool {
+        fileTable.isFocused && window?.attachedSheet == nil && fileTable.isListingCurrent
+            && !fileTable.selectedItems.isEmpty
+    }
+
+    private func compress(_ format: ArchiveFormat) {
+        withTarget { operations.compress($0, format: format) }
     }
 
     private func run(_ command: Command) {
@@ -288,18 +301,31 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
     }
 
     @objc func menuNewFolder(_ sender: Any?) { run(.newFolder) }
-    @objc func menuNewTextDocument(_ sender: Any?) { run(.newTextDocument) }
+    @objc func menuNewFromTemplate(_ sender: NSMenuItem) {
+        guard let template = sender.representedObject as? URL, isAvailable(.newTextDocument) else { return }
+        withTarget { operations.newFile(from: template, $0) }
+    }
+
+    @objc func menuOpenTemplates(_ sender: NSMenuItem) {
+        guard let directory = sender.representedObject as? URL else { return }
+        Task {
+            // Made again if it has gone.
+            _ = await TemplatesMenu.read(directory)
+            state.navigate(to: directory)
+        }
+    }
+
     @objc func menuDuplicate(_ sender: Any?) { run(.duplicate) }
     @objc func menuRename(_ sender: Any?) { run(.rename) }
     @objc func menuMoveToTrash(_ sender: Any?) { run(.moveToTrash) }
     @objc func menuDeletePermanently(_ sender: Any?) { run(.deletePermanently) }
-    @objc func menuCompressZip(_ sender: Any?) { run(.compress) }
-    @objc func menuCompress7z(_ sender: Any?) { run(.compress) }
+    @objc func menuCompressZip(_ sender: Any?) { if isAvailable(.compress) { compress(.zip) } }
+    @objc func menuCompress7z(_ sender: Any?) { if isAvailable(.compress) { compress(.sevenZip) } }
     @objc func menuExtract(_ sender: Any?) { run(.extract) }
     @objc func menuMergeInto(_ sender: Any?) { run(.mergeInto) }
 
     private static let menuCommands: [Selector: Command] = [
-        #selector(menuNewFolder): .newFolder, #selector(menuNewTextDocument): .newTextDocument,
+        #selector(menuNewFolder): .newFolder, #selector(menuNewFromTemplate): .newTextDocument,
         #selector(menuDuplicate): .duplicate, #selector(menuRename): .rename,
         #selector(menuMoveToTrash): .moveToTrash, #selector(menuDeletePermanently): .deletePermanently,
         #selector(menuCompressZip): .compress, #selector(menuCompress7z): .compress,
