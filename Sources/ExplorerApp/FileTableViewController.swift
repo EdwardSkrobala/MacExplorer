@@ -34,9 +34,10 @@ private final class GestureTableView: NSTableView, NSMenuItemValidation {
         isTrackingClick = true
         super.mouseDown(with: event)
         isTrackingClick = false
-        onClickTracked?()
         // The second click of a double-click opens; the first has been reported.
         if pressed >= 0, event.clickCount == 1 { onSelectionGesture?() }
+        // After the gesture, so that nothing waiting to be selected takes the click's place.
+        onClickTracked?()
         guard wasSole, event.clickCount == 1, selectedRowIndexes == [pressed],
               event.modifierFlags.isDisjoint(with: [.command, .shift, .option, .control]),
               isOnName(point, pressed), let window else { return }
@@ -89,17 +90,18 @@ private final class GestureTableView: NSTableView, NSMenuItemValidation {
         onSelectionGesture?()
     }
 
-    /// The up and down arrows, typing, which selects by name, and Command-A, which comes here
-    /// when the Edit menu has not taken it.
+    /// The up and down arrows, and Command-A, which comes here when the Edit menu has not taken
+    /// it. They say what is selected even when that stays as it was. Other keys, such as typing to
+    /// select by name, only count if they change the selection, which is reported anyway: a key that
+    /// does nothing must not make the row the app selected the user's, to be trashed by the next.
     private static func selects(_ event: NSEvent) -> Bool {
         if event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command,
            event.charactersIgnoringModifiers?.lowercased() == "a" {
             return true
         }
         guard event.modifierFlags.isDisjoint(with: [.command, .control]) else { return false }
-        if let key = event.specialKey { return key == .upArrow || key == .downArrow }
-        guard let first = event.characters?.unicodeScalars.first else { return false }
-        return !CharacterSet.controlCharacters.contains(first)
+        let key = event.specialKey
+        return key == .upArrow || key == .downArrow
     }
 }
 
@@ -581,7 +583,8 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
         guard isListingCurrent, let row = row(of: url), view.window != nil else { return }
         renameEditor.finish(commit: true)
         table.cancelRenameClick()
-        select(rows: [row])
+        // Selected already, it stays whoever's it was.
+        if table.selectedRowIndexes != [row] { select(rows: [row]) }
         table.scrollRowToVisible(row)
         let item = items[row]
         let name = item.url.lastPathComponent

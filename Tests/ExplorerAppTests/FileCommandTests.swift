@@ -233,6 +233,9 @@ import Testing
         let target = OperationsTarget(window: fixture.window, table: fixture.controller, state: fixture.state)
         #expect(operations.undoTitle == nil)
 
+        // Selected by the user, as by a click.
+        fixture.table.selectRowIndexes([1], byExtendingSelection: false)
+        fixture.table.selectRowIndexes([0], byExtendingSelection: false)
         operations.moveToTrash(target)
         #expect(fixture.selected == ["b"])
         #expect(try await eventually { fixture.table.numberOfRows == 1 && operations.undoTitle != nil })
@@ -241,6 +244,55 @@ import Testing
         operations.undo(target)
         #expect(try await eventually { fixture.table.numberOfRows == 2 && fixture.selected.first?.hasPrefix("a-") == true })
         #expect(operations.redoTitle == "Redo Move to Trash")
+    }
+
+    /// ⌫ is "back" to a Windows user: what the app selected itself must survive it.
+    @Test func onlyTheUsersSelectionIsRemoved() async throws {
+        let fixture = try await makeFixture(["a", "b"])
+        defer { fixture.close() }
+        let operations = OperationsController(playsSounds: false)
+        let target = OperationsTarget(window: fixture.window, table: fixture.controller, state: fixture.state)
+        func refused() async throws -> Bool {
+            let selected = fixture.selected
+            operations.moveToTrash(target)
+            operations.deletePermanently(target)
+            try await Task.sleep(for: .milliseconds(300))
+            return !selected.isEmpty && fixture.selected == selected && fixture.window.attachedSheet == nil
+                && FileManager.default.fileExists(atPath: fixture.file("a").path)
+                && FileManager.default.fileExists(atPath: fixture.file("b").path)
+        }
+
+        // On arriving.
+        #expect(try await refused())
+
+        // Keys that select nothing new.
+        fixture.window.makeFirstResponder(fixture.table)
+        for characters in [" ", "a", "z"] {
+            fixture.table.keyDown(with: try key(0, characters))
+            #expect(!fixture.controller.isSelectionUsers, "\(characters)")
+        }
+        #expect(try await refused())
+
+        // What an operation selects.
+        fixture.table.selectRowIndexes([1], byExtendingSelection: false)
+        fixture.controller.selectWhenListed([fixture.file("a")], ticket: fixture.controller.selectionTicket)
+        #expect(fixture.selected == ["a"])
+        #expect(try await refused())
+    }
+
+    @Test func aRestoredSelectionIsNotTheUsers() async throws {
+        let fixture = try await makeFixture(["a", "b"])
+        defer { fixture.close() }
+        fixture.table.selectRowIndexes([1], byExtendingSelection: false)
+        #expect(fixture.controller.isSelectionUsers)
+        let place = WindowState(
+            history: fixture.state.history, bookmark: nil, selection: [fixture.file("a").path], scroll: nil
+        )
+        fixture.controller.restore(place)
+        try Data().write(to: fixture.file("c"))
+        #expect(try await eventually { fixture.table.numberOfRows == 3 })
+        #expect(fixture.selected == ["a"])
+        #expect(!fixture.controller.isSelectionUsers)
     }
 
     @Test func newFolderStartsRenaming() async throws {

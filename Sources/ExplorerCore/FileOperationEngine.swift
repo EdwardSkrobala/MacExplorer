@@ -16,6 +16,8 @@ final class FileOperationEngine {
     private let errorResolver: ErrorResolver
     private let allowClone: Bool
     private let hooks: EngineHooks
+    /// Looked up when something is first to be removed, then kept for the operation.
+    private lazy var protection = FS.Protection(home: hooks.home ?? NSHomeDirectory(), user: hooks.user ?? getuid())
 
     private var steps: [UndoStep] = []
     private var created: [URL] = []
@@ -544,12 +546,41 @@ final class FileOperationEngine {
     private func moveToTrash(_ path: String) throws -> URL {
         let info = try FS.existingInfo(path)
         let url = FS.url(path, isDirectory: FS.isDirectory(info))
-        try refuseSystemItem(path, try FS.existingInfo(path))
-        if hooks.hasNoTrash { throw CocoaError(.featureUnsupported) }
-        var trashed: NSURL?
-        try FileManager.default.trashItem(at: url, resultingItemURL: &trashed)
-        guard let trashed = trashed as URL? else { throw FS.Failure("The Trash did not report where the item went.") }
+        let trashed = try renameToTrash(url, path, info)
         steps.append(.restoreFromTrash(trashURL: trashed, original: url))
+        return trashed
+    }
+
+    /// The only way to the Trash. `trashItem` copies what it cannot rename, and may then remove
+    /// the originals, so it is only called when a rename will do.
+    private func renameToTrash(_ url: URL, _ path: String, _ info: stat) throws -> URL {
+        try refuseProtected(path, info)
+        let name = FS.name(path)
+        // The code is what `removeEmptied` looks for on a volume without a Trash.
+        let noTrash = CocoaError(.featureUnsupported, userInfo: [
+            NSLocalizedDescriptionKey: "\u{201C}\(name)\u{201D} can\u{2019}t be moved to the Trash from this volume.",
+        ])
+        if hooks.hasNoTrash { throw noTrash }
+        let folder = try? FileManager.default.url(
+            for: .trashDirectory, in: .userDomainMask, appropriateFor: url, create: true
+        )
+        guard let folder, FS.info(FS.path(folder))?.st_dev == info.st_dev else { throw noTrash }
+        guard access(FS.parent(path), W_OK) == 0 else {
+            throw FS.Failure("You don\u{2019}t have permission to move \u{201C}\(name)\u{201D} to the Trash.")
+        }
+        let trashed: URL
+        if let trashItem = hooks.trashItem {
+            trashed = try trashItem(url)
+        } else {
+            var result: NSURL?
+            try FileManager.default.trashItem(at: url, resultingItemURL: &result)
+            guard let result = result as URL? else { throw FS.Failure("The Trash did not report where the item went.") }
+            trashed = result
+        }
+        // Were it copied after all, what is in the Trash is not to be taken for the item.
+        guard FS.info(path) == nil, FS.info(FS.path(trashed))?.st_dev == info.st_dev else {
+            throw FS.Failure("\u{201C}\(name)\u{201D} could not be moved to the Trash.")
+        }
         return trashed
     }
 
@@ -664,13 +695,9 @@ final class FileOperationEngine {
 
     /// False if the Trash would not take it, in which case it stays where it is.
     private func trashPartialCopy(_ path: String) -> Bool {
-        var trashed: NSURL?
-        do {
-            try FileManager.default.trashItem(at: FS.url(path, isDirectory: true), resultingItemURL: &trashed)
-        } catch {
-            return false
-        }
-        if let trashed = trashed as URL? { hooks.didTrashPartialCopy?(trashed) }
+        guard let info = FS.info(path),
+              let trashed = try? renameToTrash(FS.url(path, isDirectory: true), path, info) else { return false }
+        hooks.didTrashPartialCopy?(trashed)
         return true
     }
 
@@ -918,9 +945,9 @@ final class FileOperationEngine {
 
     // MARK: - Trash and delete
 
-    private func refuseSystemItem(_ path: String, _ info: stat) throws {
-        if FS.isSystemItem(path, flags: info.st_flags) {
-            throw FS.Failure("\u{201C}\(FS.name(path))\u{201D} is part of the system and can\u{2019}t be removed.")
+    private func refuseProtected(_ path: String, _ info: stat) throws {
+        if let objection = protection.objection(to: path, info) {
+            throw FS.Failure("\u{201C}\(FS.name(path))\u{201D} \(objection).")
         }
     }
 
@@ -950,7 +977,7 @@ final class FileOperationEngine {
         try checkCancelled()
         guard let info = try await attempt(path, {
             let info = try FS.existingInfo(path)
-            try refuseSystemItem(path, info)
+            try refuseProtected(path, info)
             return info
         }) else { return false }
         guard FS.isDirectory(info) else {

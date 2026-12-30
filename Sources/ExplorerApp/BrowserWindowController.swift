@@ -263,8 +263,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
     /// focus, and those not yet built are never available.
     private func isAvailable(_ command: Command) -> Bool {
         switch command {
-        case .openSelection, .moveToTrash, .deletePermanently, .duplicate, .rename, .undo, .redo:
+        case .openSelection:
             fileTable.isFocused
+        // Under a sheet the table keeps focus, and the menu's keys would still reach it.
+        case .moveToTrash, .deletePermanently, .duplicate, .rename, .undo, .redo:
+            fileTable.isFocused && window?.attachedSheet == nil
         case .newFolder, .newTextDocument:
             fileTable.isListingCurrent && !(window?.firstResponder is NSText) && window?.attachedSheet == nil
         case .compress, .extract, .mergeInto:
@@ -314,7 +317,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         default:
             if let action = menuItem.action, let command = Self.menuCommands[action] {
                 let needsSelection = command != .newFolder && command != .newTextDocument
+                let removes = command == .moveToTrash || command == .deletePermanently
                 return isAvailable(command) && !(needsSelection && fileTable.selectedItems.isEmpty)
+                    && !(removes && !fileTable.isSelectionUsers)
             }
         }
         return true

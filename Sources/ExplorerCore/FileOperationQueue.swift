@@ -64,6 +64,11 @@ struct EngineHooks: Sendable {
     var didTrashPartialCopy: (@Sendable (_ trashURL: URL) -> Void)?
     /// Makes every volume behave as one without a Trash.
     var hasNoTrash = false
+    /// Stands in for `FileManager.trashItem`, and answers where the item went.
+    var trashItem: (@Sendable (_ url: URL) throws -> URL)?
+    /// The home folder and the user whose files may be removed; the real ones if nil.
+    var home: String?
+    var user: uid_t?
 }
 
 /// Copies block their thread for long, which the cooperative pool is not made for.

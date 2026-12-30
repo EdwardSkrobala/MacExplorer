@@ -27,6 +27,64 @@ enum FileSystem {
             || flags & (UInt32(SF_NOUNLINK) | UInt32(SF_RESTRICTED)) != 0
     }
 
+    /// The folders the system is made of, which are never removed, however they are spelled.
+    private static let systemFolders = [
+        "/", "/Applications", "/System", "/Library", "/Users", "/usr", "/bin", "/sbin", "/private", "/opt",
+        "/Volumes", "/cores", "/etc", "/var", "/tmp",
+    ]
+    private static let homeFolders = [
+        "Desktop", "Documents", "Downloads", "Library", "Movies", "Music", "Pictures", "Public", "Applications",
+    ]
+
+    /// What must not be trashed or deleted, known by device and inode rather than by path.
+    struct Protection {
+        private let system: [stat]
+        private let home: [stat]
+        private let user: uid_t
+
+        init(home: String, user: uid_t) {
+            // Both a link and what it leads to, as of /tmp or a Documents kept elsewhere.
+            func identities(_ path: String) -> [stat] {
+                var target = stat()
+                return [FileSystem.info(path), stat(path, &target) == 0 ? target : nil].compactMap { $0 }
+            }
+            system = FileSystem.systemFolders.flatMap(identities)
+            var folders = [home] + FileSystem.homeFolders.map { FileSystem.join(home, $0) }
+            // Whatever holds the home folder takes it along.
+            var above = home
+            while above.count > 1 {
+                above = FileSystem.parent(above)
+                folders.append(above)
+            }
+            self.home = folders.flatMap(identities)
+            self.user = user
+        }
+
+        /// Why the item at `path` must stay, as the end of a sentence about it; nil if it may go.
+        func objection(to path: String, _ info: stat) -> String? {
+            if FileSystem.isSystemItem(path, flags: info.st_flags) || system.contains(where: { isSame($0, info) })
+                || FileSystem.isVolumeRoot(path, info) {
+                return "is part of the system and can\u{2019}t be removed"
+            }
+            if home.contains(where: { isSame($0, info) }) {
+                return "is a home folder or one of its standard folders and can\u{2019}t be removed"
+            }
+            return info.st_uid == user ? nil : "belongs to another user and can\u{2019}t be removed"
+        }
+    }
+
+    /// True if the folder at `path` is where a volume is mounted.
+    static func isVolumeRoot(_ path: String, _ info: stat) -> Bool {
+        guard isDirectory(info) else { return false }
+        if let parent = self.info(parent(path)), parent.st_dev != info.st_dev { return true }
+        var volume = statfs()
+        guard statfs(path, &volume) == 0 else { return false }
+        let mountPoint = withUnsafeBytes(of: volume.f_mntonname) {
+            String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self)
+        }
+        return self.info(mountPoint).map { isSame($0, info) } ?? false
+    }
+
     static func path(_ url: URL) -> String {
         var path = url.path(percentEncoded: false)
         while path.count > 1, path.hasSuffix("/") { path.removeLast() }

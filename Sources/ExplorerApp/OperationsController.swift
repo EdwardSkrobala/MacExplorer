@@ -27,8 +27,9 @@ import ExplorerCore
 
     func moveToTrash(_ target: OperationsTarget) {
         let urls = target.table.selectedItems.map(\.url)
-        guard target.table.isListingCurrent, !urls.isEmpty else { return }
-        // At once, so that the next press is on the next item, not on one already going.
+        guard target.table.isListingCurrent, !urls.isEmpty, mayRemoveSelection(target) else { return }
+        // At once, away from what is going. The neighbour is not the user's choice, so another
+        // press does nothing until they make one.
         target.table.selectNeighbourOfSelection()
         let ticket = target.table.selectionTicket
         Task {
@@ -41,7 +42,8 @@ import ExplorerCore
 
     func deletePermanently(_ target: OperationsTarget) {
         let urls = target.table.selectedItems.map(\.url)
-        guard target.table.isListingCurrent, !urls.isEmpty, target.window.attachedSheet == nil else { return }
+        guard target.table.isListingCurrent, !urls.isEmpty, target.window.attachedSheet == nil,
+              mayRemoveSelection(target) else { return }
         let alert = NSAlert()
         alert.alertStyle = .warning
         let items = urls.count == 1 ? "1 item" : "\(urls.count.formatted()) items"
@@ -66,6 +68,14 @@ import ExplorerCore
             target.table.selectNeighbourOfSelection()
             Task { _ = await perform(.deletePermanently(urls), in: target) }
         }
+    }
+
+    /// Only what the user selected is removed: not the row the app chose on arriving somewhere,
+    /// which a press of ⌫ meant as "back" would otherwise take.
+    private func mayRemoveSelection(_ target: OperationsTarget) -> Bool {
+        if target.table.isSelectionUsers { return true }
+        if playsSounds { NSSound.beep() }
+        return false
     }
 
     func duplicate(_ target: OperationsTarget) {

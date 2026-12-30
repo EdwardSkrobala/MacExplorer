@@ -6,7 +6,7 @@ import Testing
 private let hdiutilPath = "/usr/bin/hdiutil"
 
 /// A small APFS disk image, mounted at `url` until `remove()`.
-private struct DiskImage {
+struct DiskImage {
     let tmp: TempDir
     let url: URL
 
@@ -275,6 +275,34 @@ struct CrossVolumeMoveTests {
         #expect(result.undo == nil)
         #expect(file.exists)
         #expect(!disk.url.appending(path: source.lastPathComponent).exists)
+    }
+
+    @Test func aVolumeRootStaysWhereverItIsMounted() async throws {
+        let disk = try DiskImage()
+        defer { disk.remove() }
+        let info = try #require(FileSystem.info(disk.url.plainPath))
+        let protection = FileSystem.Protection(home: disk.tmp.url.appending(path: "home").plainPath, user: getuid())
+        #expect(protection.objection(to: disk.url.plainPath, info) != nil)
+    }
+
+    /// Without a Trash on the item's own volume there is no rename into one, so nothing is tried.
+    @Test func aVolumeWithAnUnusableTrashKeepsItsItems() async throws {
+        let disk = try DiskImage()
+        defer { disk.remove() }
+        try write("in the way", to: disk.url.appending(path: ".Trashes"))
+        let item = disk.url.appending(path: "item")
+        try write("x", to: item)
+        var hooks = EngineHooks()
+        hooks.trashItem = { url in
+            Issue.record("asked to trash \(url.path)")
+            throw CocoaError(.userCancelled)
+        }
+
+        let result = await Answers().run(.trash([item]), on: FileOperationQueue(allowClone: true, hooks: hooks))
+
+        #expect(result.errors.map(\.message) == ["\u{201C}item\u{201D} can\u{2019}t be moved to the Trash from this volume."])
+        #expect(result.undo == nil)
+        #expect(item.text == "x")
     }
 
     @Test func deleteDoesNotCrossAMountPoint() async throws {
