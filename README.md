@@ -40,12 +40,23 @@ The whole project is built with [Claude Code](https://claude.com/claude-code): d
 
 ## Install
 
-1. Download `MacExplorer-<version>-arm64.zip` from [Releases](https://github.com/EdwardSkrobala/MacExplorer/releases) and unzip it.
-2. Move `MacExplorer.app` to Applications.
-3. The app is not notarized by Apple, so macOS blocks the first launch. Either right-click the app, choose **Open** and confirm, or run once in Terminal:
-   ```
-   xattr -dr com.apple.quarantine /Applications/MacExplorer.app
-   ```
+**Homebrew**
+
+```
+brew install --cask edwardskrobala/tap/macexplorer
+```
+
+If Homebrew says the tap is untrusted, run `brew trust edwardskrobala/tap` first.
+
+**Manual:** download `MacExplorer-<version>-arm64.zip` from [Releases](https://github.com/EdwardSkrobala/MacExplorer/releases), unzip it and move `MacExplorer.app` to Applications.
+
+**First launch:** the app is not notarized by Apple, so macOS blocks it the first time. Either run once:
+
+```
+xattr -dr com.apple.quarantine /Applications/MacExplorer.app
+```
+
+or open it, then go to System Settings → Privacy & Security and click **Open Anyway**.
 
 Requires macOS 26 or later on Apple Silicon.
 
