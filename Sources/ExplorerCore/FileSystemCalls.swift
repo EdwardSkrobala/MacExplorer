@@ -18,6 +18,15 @@ enum FileSystem {
 
     static let lockFlags = UInt32(UF_IMMUTABLE) | UInt32(UF_APPEND)
 
+    /// Part of the system: anything directly in "/" or "/Volumes", and what the system marks as
+    /// not to be removed. Asked to trash one of these, macOS may set about copying all of it to the
+    /// Trash, and a permanent delete would empty it of whatever the user owns.
+    static func isSystemItem(_ path: String, flags: UInt32) -> Bool {
+        let parent = (path as NSString).deletingLastPathComponent
+        return path == "/" || parent == "/" || parent == "/Volumes"
+            || flags & (UInt32(SF_NOUNLINK) | UInt32(SF_RESTRICTED)) != 0
+    }
+
     static func path(_ url: URL) -> String {
         var path = url.path(percentEncoded: false)
         while path.count > 1, path.hasSuffix("/") { path.removeLast() }

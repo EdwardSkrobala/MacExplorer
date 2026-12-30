@@ -544,6 +544,7 @@ final class FileOperationEngine {
     private func moveToTrash(_ path: String) throws -> URL {
         let info = try FS.existingInfo(path)
         let url = FS.url(path, isDirectory: FS.isDirectory(info))
+        try refuseSystemItem(path, try FS.existingInfo(path))
         if hooks.hasNoTrash { throw CocoaError(.featureUnsupported) }
         var trashed: NSURL?
         try FileManager.default.trashItem(at: url, resultingItemURL: &trashed)
@@ -917,6 +918,12 @@ final class FileOperationEngine {
 
     // MARK: - Trash and delete
 
+    private func refuseSystemItem(_ path: String, _ info: stat) throws {
+        if FS.isSystemItem(path, flags: info.st_flags) {
+            throw FS.Failure("\u{201C}\(FS.name(path))\u{201D} is part of the system and can\u{2019}t be removed.")
+        }
+    }
+
     private func trash(_ items: [URL]) async throws {
         totalItems = items.count
         for url in items {
@@ -941,7 +948,11 @@ final class FileOperationEngine {
     /// False if something was left.
     private func deletePermanently(_ path: String) async throws -> Bool {
         try checkCancelled()
-        guard let info = try await attempt(path, { try FS.existingInfo(path) }) else { return false }
+        guard let info = try await attempt(path, {
+            let info = try FS.existingInfo(path)
+            try refuseSystemItem(path, info)
+            return info
+        }) else { return false }
         guard FS.isDirectory(info) else {
             return try await attempt(path, { try FS.unlinkItem(path) }) != nil
         }
@@ -1026,6 +1037,8 @@ final class FileOperationEngine {
             guard Darwin.rename(source, target) == 0 else { throw FS.Failure.posix() }
         } else {
             let code = FS.renameExclusively(source, to: target)
+            // "File exists" alone does not say what to do about it.
+            if code == EEXIST { throw FS.Failure("An item named \u{201C}\(newName)\u{201D} already exists.") }
             guard code == 0 else { throw FS.Failure.posix(code) }
         }
         let url = FS.url(target, isDirectory: FS.isDirectory(info))
