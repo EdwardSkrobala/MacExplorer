@@ -118,6 +118,9 @@ final class FileOperationEngine {
     /// result's `undo` holds only what this put in the Trash.
     func revert(_ record: UndoRecord) async -> OperationResult {
         var cancelled = false
+        /// Errors over items left out of the revert, which do not stop it.
+        var skipped = 0
+        var redo: FileOperation?
         do {
             for step in record.steps { try count(step) }
             // Renames made together are reverted together, as their names may depend on each other.
@@ -125,11 +128,21 @@ final class FileOperationEngine {
                 guard case let .renameBack(from, to) = step else { return nil }
                 return (FS.path(from), FS.name(FS.path(to)))
             }
-            let together = renames.count > 1 && renames.count == record.steps.count
+            let together = !renames.isEmpty && renames.count == record.steps.count
             if together {
+                let present = revertible(renames)
+                skipped = errors.count
+                doneItems += renames.count - present.count
                 let mark = steps.count
                 defer { steps.removeSubrange(mark...) }
-                try await batchRename(renames)
+                try await batchRename(present)
+                if errors.count == skipped, !present.isEmpty {
+                    redo = .batchRename(present.map {
+                        let original = FS.join(FS.parent($0.path), $0.name)
+                        let isDirectory = FS.info(original).map(FS.isDirectory) ?? false
+                        return (FS.url(original, isDirectory: isDirectory), FS.name($0.path))
+                    })
+                }
             }
             for step in record.steps.reversed() where !together {
                 try checkCancelled()
@@ -138,7 +151,7 @@ final class FileOperationEngine {
             }
         } catch {
             // A failure cancels too, and is told apart by its entry in `errors`.
-            cancelled = errors.isEmpty
+            cancelled = errors.count == skipped
         }
         // Innermost first, as an outer folder's permissions could bar the way.
         for folder in recreated.reversed() {
@@ -151,7 +164,35 @@ final class FileOperationEngine {
             }
         }
         report(force: true)
-        return result(title: record.title, cancelled: cancelled)
+        return result(title: record.title, cancelled: cancelled, redo: redo)
+    }
+
+    /// The renames of a record that can still be undone. The others are reported: the item is
+    /// gone, or something else has its old name, which may be an item that itself has to stay.
+    private func revertible(_ renames: [(path: String, name: String)]) -> [(path: String, name: String)] {
+        func skip(_ path: String, _ message: String) {
+            let isDirectory = FS.info(path).map(FS.isDirectory) ?? false
+            errors.append(OperationError(url: FS.url(path, isDirectory: isDirectory), message: message))
+        }
+        var present = renames.filter { rename in
+            if FS.info(rename.path) != nil { return true }
+            skip(rename.path, "\u{201C}\(FS.name(rename.path))\u{201D} is no longer there.")
+            return false
+        }
+        guard let first = present.first else { return [] }
+        let caseSensitive = FS.isCaseSensitive(FS.parent(first.path))
+        func key(_ path: String) -> String { caseSensitive ? path : path.lowercased() }
+        while true {
+            let moving = Set(present.map { key($0.path) })
+            let blocked = present.firstIndex {
+                let original = FS.join(FS.parent($0.path), $0.name)
+                return !moving.contains(key(original)) && FS.info(original) != nil
+            }
+            guard let blocked else { return present }
+            let rename = present.remove(at: blocked)
+            skip(rename.path, "\u{201C}\(rename.name)\u{201D} already exists, so "
+                + "\u{201C}\(FS.name(rename.path))\u{201D} keeps its name.")
+        }
     }
 
     /// Adds a step to the progress totals: by bytes only if it has to copy.
@@ -1018,23 +1059,62 @@ final class FileOperationEngine {
             }
         }
         let targets = changes.map { FS.join(FS.parent($0.path), $0.name) }
-        // A target that is some item's present name, its own included, is not free to move to.
         let caseSensitive = FS.isCaseSensitive(FS.parent(changes[0].path))
         func key(_ path: String) -> String { caseSensitive ? path : path.lowercased() }
-        let sources = Set(changes.map { key($0.path) })
-        let inTwoSteps = targets.contains { sources.contains(key($0)) }
 
+        // Everything that can be refused is, before the first rename. `blocker` is the item that
+        // has to move for another to get its target; `waiting` is the same the other way round.
+        var sources: [String: Int] = [:]
+        for (item, change) in changes.enumerated() {
+            guard sources.updateValue(item, forKey: key(change.path)) == nil else {
+                throw FS.Failure("The item is listed twice.", path: change.path)
+            }
+        }
+        var taken: Set<String> = []
+        var blocker = [Int?](repeating: nil, count: changes.count)
+        var waiting = blocker
+        for (item, target) in targets.enumerated() {
+            let owner = sources[key(target)]
+            guard taken.insert(key(target)).inserted, owner != nil || FS.info(target) == nil else {
+                throw FS.Failure(
+                    "\u{201C}\(changes[item].name)\u{201D} already exists.", path: changes[item].path
+                )
+            }
+            if let owner, owner != item {
+                blocker[item] = owner
+                waiting[owner] = item
+            }
+        }
+
+        /// Never overwrites. A change of case only finds the item itself at its target.
+        func renameOne(_ source: String, to target: String) -> Int32 {
+            if key(source) == key(target), let from = FS.info(source), let to = FS.info(target), FS.isSame(from, to) {
+                return Darwin.rename(source, target) == 0 ? 0 : errno
+            }
+            return FS.renameExclusively(source, to: target)
+        }
         var current = changes.map(\.path)
         var moves: [(item: Int, from: String, to: String)] = []
         func move(_ item: Int, to target: String) throws {
             try checkCancelled()
-            let code = FS.renameExclusively(current[item], to: target)
+            let code = renameOne(current[item], to: target)
             guard code == 0 else {
                 throw FS.Failure(String(cString: strerror(code)), path: changes[item].path)
             }
             moves.append((item, current[item], target))
             current[item] = target
             hooks.didTransferItem?(FS.url(changes[item].path, isDirectory: isDirectory[item])) { flag.set() }
+        }
+        var moved = [Bool](repeating: false, count: changes.count)
+        /// Renames those that were waiting, one after another, for `item` to move away.
+        func follow(_ item: Int) throws {
+            var next = waiting[item]
+            while let waiter = next, !moved[waiter] {
+                if waiter == item { break }
+                try move(waiter, to: targets[waiter])
+                moved[waiter] = true
+                next = waiting[waiter]
+            }
         }
         func record(_ item: Int) {
             let url = FS.url(current[item], isDirectory: isDirectory[item])
@@ -1043,18 +1123,23 @@ final class FileOperationEngine {
         }
 
         do {
-            if inTwoSteps {
-                for item in changes.indices {
-                    let temporary = ".macexplorer-\(UUID().uuidString).renaming"
-                    try move(item, to: FS.join(FS.parent(changes[item].path), temporary))
-                }
+            for item in changes.indices where blocker[item] == nil {
+                try move(item, to: targets[item])
+                moved[item] = true
+                try follow(item)
             }
-            for item in changes.indices { try move(item, to: targets[item]) }
+            // What is left goes round in circles: one of each steps aside for the rest.
+            for item in changes.indices where !moved[item] {
+                try move(item, to: temporaryPath(for: changes[item].path, isDirectory: isDirectory[item]))
+                moved[item] = true
+                try follow(item)
+                try move(item, to: targets[item])
+            }
         } catch {
             for done in moves.reversed() where current[done.item] == done.to {
-                if FS.renameExclusively(done.to, to: done.from) == 0 { current[done.item] = done.from }
+                if renameOne(done.to, to: done.from) == 0 { current[done.item] = done.from }
             }
-            let stuck = changes.indices.filter { current[$0] != changes[$0].path }
+            let stuck = changes.indices.filter { !current[$0].utf8.elementsEqual(changes[$0].path.utf8) }
             guard !stuck.isEmpty else { throw error }
             // Trying again is no use now, so this is not asked about.
             for item in stuck {
@@ -1068,6 +1153,17 @@ final class FileOperationEngine {
             return
         }
         changes.indices.forEach(record)
+    }
+
+    /// Beside `path`, under a name that still says what the item was, should it be left there.
+    private func temporaryPath(for path: String, isDirectory: Bool) -> String {
+        let name = FS.name(path)
+        var (base, suffix) = isDirectory ? (name, "") : UniqueName.split(name)
+        let marker = String(format: ".renaming-%06x", UInt32.random(in: 0...0xFF_FFFF))
+        while (base + suffix + marker).utf8.count > 255 {
+            if base.isEmpty { suffix.removeLast() } else { base.removeLast() }
+        }
+        return FS.join(FS.parent(path), base + suffix + marker)
     }
 
     private func duplicate(_ items: [URL]) async throws {

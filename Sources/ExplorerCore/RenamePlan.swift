@@ -48,11 +48,21 @@ public enum RenameProblem: Equatable, Sendable {
     case unchanged
 }
 
+/// Something to point out about a name, which does not keep it from being used.
+public enum RenameWarning: Equatable, Sendable {
+    /// The item becomes hidden.
+    case startsWithDot
+    /// Before the extension or at the end; other file systems may not take it.
+    case trailingSpaceOrDot
+}
+
 public struct RenamePreview: Sendable {
     public let item: FileItem
     /// The file name, as on disk.
     public let newName: String
     public let problem: RenameProblem?
+    /// Only of what the rename would bring about, and only for a name without a problem.
+    public let warnings: [RenameWarning]
 }
 
 /// What a batch rename would do. Pure: nothing is read from disk.
@@ -73,6 +83,8 @@ public struct RenamePlan {
 
         let oldNames = items.map { $0.url.lastPathComponent }
         var newNames: [String] = []
+        /// Old and new names without their extensions.
+        var bases: [(old: String, new: String)] = []
         var problems: [RenameProblem?] = []
         for (index, item) in items.enumerated() {
             let old = oldNames[index]
@@ -113,6 +125,7 @@ public struct RenamePlan {
 
             let newName = newBase + suffix
             newNames.append(newName)
+            bases.append((base, newBase))
             let problem: RenameProblem? = if newName.utf8.elementsEqual(old.utf8) {
                 .unchanged
             } else if newBase.isEmpty || newName == "." || newName == ".." {
@@ -150,8 +163,19 @@ public struct RenamePlan {
             }
         }
 
-        return items.indices.map {
-            RenamePreview(item: items[$0], newName: newNames[$0], problem: problems[$0])
+        func trails(_ base: String, _ name: String) -> Bool {
+            [base, name].contains { $0.hasSuffix(" ") || $0.hasSuffix(".") }
+        }
+        return items.indices.map { index in
+            let (old, new) = (oldNames[index], newNames[index])
+            var warnings: [RenameWarning] = []
+            if problems[index] == nil {
+                if new.hasPrefix("."), !old.hasPrefix(".") { warnings.append(.startsWithDot) }
+                if trails(bases[index].new, new), !trails(bases[index].old, old) {
+                    warnings.append(.trailingSpaceOrDot)
+                }
+            }
+            return RenamePreview(item: items[index], newName: new, problem: problems[index], warnings: warnings)
         }
     }
 

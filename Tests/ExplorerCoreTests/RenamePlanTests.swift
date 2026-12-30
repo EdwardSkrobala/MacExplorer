@@ -128,6 +128,29 @@ struct RenamePlanTests {
     }
 }
 
+struct RenameWarningTests {
+    private func warnings(_ name: String, _ mode: RenameMode, directory: Bool = false) -> [RenameWarning] {
+        let result = preview([item(name, directory: directory)], mode)
+        #expect(result[0].problem == nil || result[0].problem == .unchanged)
+        return result[0].warnings
+    }
+
+    @Test func aNewLeadingDotAndTrailingSpaceOrDotAreWarnedOf() {
+        #expect(warnings("a.txt", .add(text: ".", position: .before)) == [.startsWithDot])
+        #expect(warnings("a.txt", .add(text: " ", position: .after)) == [.trailingSpaceOrDot])
+        #expect(warnings("a.txt", .add(text: ".", position: .after)) == [.trailingSpaceOrDot])
+        #expect(warnings("d", .add(text: ".", position: .after), directory: true) == [.trailingSpaceOrDot])
+        #expect(warnings("a", .format(text: ".x ", counter: nil, date: nil)) == [.startsWithDot, .trailingSpaceOrDot])
+    }
+
+    @Test func whatWasAlreadySoIsNotWarnedOf() {
+        #expect(warnings(".profile", .add(text: "x", position: .after)) == [])
+        #expect(warnings("a .txt", .add(text: "x", position: .before)) == [])
+        #expect(warnings("a.txt", .add(text: "b", position: .after)) == [])
+        #expect(warnings("a ", .replace(find: "q", with: "r", caseSensitive: true), directory: true) == [])
+    }
+}
+
 /// Names are lower-case letters unless a test is about case.
 struct BatchRenameTests {
     private let tmp: TempDir
@@ -255,40 +278,153 @@ struct BatchRenameTests {
         #expect(state() == ["a=a", "b=b"])
     }
 
-    @Test func whatCannotBePutBackIsRecorded() async throws {
+    /// The folder's names after each single rename.
+    private func watched(_ renames: [(URL, String)]) async -> (OperationResult, [[String]]) {
+        let seen = Mutex([[String]]())
+        let folder = tmp.url
+        let hooks = EngineHooks(didTransferItem: { _, _ in seen.withLock { $0.append(tree(folder)) } })
+        let result = await perform(renames, journal: UndoJournal(), queue: FileOperationQueue(allowClone: true, hooks: hooks))
+        return (result, seen.withLock { $0 })
+    }
+
+    private func parked(_ names: [String]) -> [String] { names.filter { $0.contains(".renaming-") } }
+
+    @Test func aShiftNeedsNoTemporaryName() async throws {
+        defer { tmp.remove() }
+        let a = try file("a"), b = try file("b")
+        let (result, seen) = await watched([(a, "b"), (b, "d")])
+        #expect(result.errors.isEmpty)
+        #expect(seen == [["a", "d"], ["b", "d"]])
+        #expect(state() == ["b=a", "d=b"])
+    }
+
+    @Test func aCaseOnlyChangeNeedsNoTemporaryName() async throws {
+        defer { tmp.remove() }
+        let a = try file("a"), b = try file("b")
+        let (result, seen) = await watched([(a, "A"), (b, "c")])
+        #expect(result.errors.isEmpty)
+        #expect(seen == [["A", "b"], ["A", "c"]])
+    }
+
+    @Test func oneOfEachCycleIsParkedUnderAReadableName() async throws {
+        defer { tmp.remove() }
+        let a = try file("a.txt"), b = try file("b.txt"), c = try file("c"), d = try file("d"), e = try file("e")
+        let (result, seen) = await watched([(a, "b.txt"), (b, "a.txt"), (c, "d"), (d, "c"), (e, "f")])
+        #expect(result.errors.isEmpty)
+        #expect(seen.count == 7)
+        #expect(seen.allSatisfy { parked($0).count <= 1 && $0.count == 5 && !$0.contains { $0.hasPrefix(".") } })
+        let temporaries = Set(seen.flatMap(parked))
+        #expect(temporaries.count == 2)
+        #expect(temporaries.allSatisfy { $0.wholeMatch(of: /(a\.txt|c)\.renaming-[0-9a-f]{6}/) != nil })
+        #expect(state() == ["a.txt=b.txt", "b.txt=a.txt", "c=d", "d=c", "f=e"])
+    }
+
+    @Test func aLongNameIsTrimmedForItsTemporaryOne() async throws {
+        defer { tmp.remove() }
+        let long = String(repeating: "n", count: 251) + ".txt"
+        let a = try file(long), b = try file("b")
+        let (result, seen) = await watched([(a, "b"), (b, long)])
+        #expect(result.errors.isEmpty)
+        #expect(seen.flatMap(parked).allSatisfy { $0.utf8.count <= 255 && $0.contains(".txt.renaming-") })
+    }
+
+    @Test(arguments: [["x", "taken"], ["x", "x"]])
+    func aTargetThatIsNotFreeStopsItBeforeAnyRename(targets: [String]) async throws {
         defer { tmp.remove() }
         let a = try file("a"), b = try file("b")
         _ = try file("taken")
+        let (result, seen) = await watched([(a, targets[0]), (b, targets[1])])
+        #expect(result.errors.map(\.url.lastPathComponent) == ["b"])
+        #expect(seen.isEmpty)
+        #expect(state() == ["a=a", "b=b", "taken=taken"])
+    }
+
+    @Test func aFailureInACyclePutsEverythingBack() async throws {
+        defer { tmp.remove() }
+        let a = try file("a"), b = try file("b"), c = try file("c")
+        lchflags(c.plainPath, UInt32(UF_IMMUTABLE))
+        defer { lchflags(c.plainPath, 0) }
+        let result = await perform([(a, "b"), (b, "a"), (c, "d")], journal: UndoJournal())
+        #expect(result.errors.map(\.url.lastPathComponent) == ["c"])
+        #expect(result.undo == nil)
+        #expect(state() == ["a=a", "b=b", "c=c"])
+    }
+
+    @Test func whatCannotBePutBackIsRecorded() async throws {
+        defer { tmp.remove() }
+        let a = try file("a"), b = try file("b")
+        lchflags(b.plainPath, UInt32(UF_IMMUTABLE))
+        defer { lchflags(b.plainPath, 0) }
         // Something takes "a" as soon as it is free.
-        let blocker = a
         let hooks = EngineHooks(didTransferItem: { source, _ in
-            if source.lastPathComponent == "a" { try? write("new", to: blocker) }
+            if source.lastPathComponent == "a" { try? write("new", to: a) }
         })
         let journal = UndoJournal()
         let result = await perform(
-            [(a, "x"), (b, "taken")], journal: journal, queue: FileOperationQueue(allowClone: true, hooks: hooks)
+            [(a, "x"), (b, "y")], journal: journal, queue: FileOperationQueue(allowClone: true, hooks: hooks)
         )
         #expect(result.errors.map(\.url.lastPathComponent) == ["a"])
         #expect(result.undo?.steps == [.renameBack(
             from: tmp.url.appending(path: "x", directoryHint: .notDirectory),
             to: tmp.url.appending(path: "a", directoryHint: .notDirectory)
         )])
-        #expect(state() == ["a=new", "b=b", "taken=taken", "x=a"])
+        #expect(state() == ["a=new", "b=b", "x=a"])
         #expect(await journal.redoTitle == nil)
 
         try FileManager.default.removeItem(at: a)
         #expect(await journal.undo(using: FileOperationQueue())?.errors.isEmpty == true)
-        #expect(state() == ["a=a", "b=b", "taken=taken"])
+        #expect(state() == ["a=a", "b=b"])
         #expect(await !journal.canRedo)
     }
 
-    @Test func undoIsAllOrNothing() async throws {
+    private func redo(_ journal: UndoJournal) async -> OperationResult? {
+        await journal.redo(
+            using: FileOperationQueue(), conflicts: { _ in (.skip, false) }, errors: { _ in (.skip, false) }
+        )
+    }
+
+    @Test func undoSkipsWhatHasVanishedAndRedoRepeatsTheRest() async throws {
         defer { tmp.remove() }
         let journal = UndoJournal()
-        _ = await perform([(try file("a"), "x"), (try file("b"), "y")], journal: journal)
+        _ = await perform([(try file("a"), "x"), (try file("b"), "y"), (try file("c"), "z")], journal: journal)
+        try FileManager.default.removeItem(at: tmp.url.appending(path: "y"))
+
+        let undone = await journal.undo(using: FileOperationQueue())
+
+        #expect(undone?.errors.map(\.url.lastPathComponent) == ["y"])
+        #expect(undone?.cancelled == false)
+        #expect(state() == ["a=a", "c=c"])
+        #expect(await !journal.canUndo)
+        #expect(await redo(journal)?.errors.isEmpty == true)
+        #expect(state() == ["x=a", "z=c"])
+        #expect(await journal.undo(using: FileOperationQueue())?.errors.isEmpty == true)
+        #expect(state() == ["a=a", "c=c"])
+    }
+
+    @Test func anUndoThatSkipsEverythingLeavesNothingToRedo() async throws {
+        defer { tmp.remove() }
+        let journal = UndoJournal()
+        _ = await perform([(try file("a"), "x")], journal: journal)
         try FileManager.default.removeItem(at: tmp.url.appending(path: "x"))
-        let result = await journal.undo(using: FileOperationQueue())
-        #expect(result?.errors.count == 1)
-        #expect(state() == ["y=b"])
+        #expect(await journal.undo(using: FileOperationQueue())?.errors.count == 1)
+        #expect(await !journal.canUndo)
+        #expect(await !journal.canRedo)
+    }
+
+    @Test func undoSkipsWhatsNameIsTakenAndWhatThatBlocks() async throws {
+        defer { tmp.remove() }
+        let a = try file("a"), b = try file("b"), c = try file("c")
+        let journal = UndoJournal()
+        // "b" goes back to where "a" then is, so "a" being stuck sticks "b" too.
+        _ = await perform([(a, "d"), (b, "a"), (c, "e")], journal: journal)
+        try write("x", to: tmp.url.appending(path: "b"))
+
+        // "d" wants "a", which holds the old "b"; "a" wants "b", which is taken.
+        let undone = await journal.undo(using: FileOperationQueue())
+
+        #expect(undone?.errors.map(\.url.lastPathComponent).sorted() == ["a", "d"])
+        #expect(state() == ["a=b", "b=x", "c=c", "d=a"])
+        #expect(await redo(journal)?.errors.isEmpty == true)
+        #expect(state() == ["a=b", "b=x", "d=a", "e=c"])
     }
 }

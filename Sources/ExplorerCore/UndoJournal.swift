@@ -4,7 +4,8 @@ import Foundation
 ///
 /// Undo reverts a group's steps from last to first and stops at the first that fails. Such a group,
 /// like a cancelled one, is left part undone: it is dropped, neither to be undone again nor redone,
-/// and the result says what failed.
+/// and the result says what failed. Renames are the exception: those that cannot be reverted are
+/// reported and the rest reverted together, and redo then repeats only those.
 ///
 /// Redo does again only what undo reverted: after a run that fell short it repeats the operation for
 /// the items that were done, and where those cannot be told apart (a merge, a folder done in part)
@@ -77,8 +78,10 @@ public actor UndoJournal {
         defer { isBusy = false }
         let before = pushes
         let result = await finish(await queue.revert(group.record), started)
-        if result.errors.isEmpty, !result.cancelled, pushes == before, group.redo != nil {
-            redoable.append(group)
+        // Undoing renames skips what it cannot revert; only what it did is then to be redone.
+        let redo = result.errors.isEmpty ? group.redo : result.redo
+        if let redo, group.redo != nil, !result.cancelled, pushes == before {
+            redoable.append(Group(redo: redo, record: group.record))
         }
         return result
     }
