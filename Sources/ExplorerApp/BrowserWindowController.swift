@@ -1,7 +1,8 @@
 import AppKit
 import ExplorerCore
 
-/// The window shell: tab strip, nav row and content (sidebar beside file table), top to bottom.
+/// The window shell: tab strip, nav row, content (sidebar beside file table) and status bar,
+/// top to bottom.
 final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     private let tabStrip = TabStripView()
     private let content = NSBox()
@@ -13,6 +14,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     private let fileTable: FileTableViewController
     private let sidebar: SidebarViewController
     private let split: SidebarSplit
+    private let statusBar = StatusBarView()
+    private let sizer = SelectionSizer()
+    private let volumes = VolumeMonitor()
     private var isShowingAlert = false
 
     init(start: URL, persists: Bool) {
@@ -39,10 +43,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         state.onChange = { [weak self] in
             self?.showLocation()
             self?.fileTable.update()
+            self?.showItemCount()
         }
         state.onReveal = { [weak self] in self?.fileTable.select($0) }
         state.onBrokenLink = { [weak self] in self?.showBrokenLinkAlert() }
         fileTable.confirmOpen = { [weak self] in self?.confirmOpening($0, proceed: $1) }
+        setUpStatusBar()
         setUpCommands()
         if let bench = BenchProbe() {
             bench.navigate = { [weak state] in state?.navigate(to: $0) }
@@ -70,6 +76,17 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) is not supported")
+    }
+
+    private func setUpStatusBar() {
+        sizer.onChange = { [weak self] in self?.statusBar.showSelection($0) }
+        fileTable.onSelectionChange = { [weak self] in self?.sizer.show($0) }
+        volumes.onChange = { [weak self] _ in self?.statusBar.refreshFreeSpace() }
+    }
+
+    private func showItemCount() {
+        // Nothing to count until something has been listed.
+        if state.listedFolder != nil { statusBar.showItemCount(state.items.count) }
     }
 
     private func setUpCommands() {
@@ -101,7 +118,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             .goUp: { [weak self] in self?.state.goUp() },
             .openSelection: { [weak self] in self?.fileTable.openSelection() },
             .editAddress: { [weak self] in self?.addressBar.beginEditing() },
-            .refresh: { [weak self] in self?.state.reload() },
+            .refresh: { [weak self] in
+                // What is deep inside a selected folder may have changed, so add it up again.
+                self?.sizer.forget()
+                self?.state.reload()
+                self?.statusBar.refreshFreeSpace()
+            },
             .toggleSidebar: { [weak self] in self?.split.toggle() },
         ]
         dispatcher.isAvailable = { [weak self] command in
@@ -124,7 +146,17 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
+    func windowDidBecomeKey(_ notification: Notification) {
+        statusBar.setRefreshesPeriodically(true)
+    }
+
+    func windowDidResignKey(_ notification: Notification) {
+        statusBar.setRefreshesPeriodically(false)
+    }
+
     func windowWillClose(_ notification: Notification) {
+        statusBar.setRefreshesPeriodically(false)
+        sizer.cancel()
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
         keyMonitor = nil
     }
@@ -157,6 +189,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         tabStrip.title = title
         addressBar.show(folder)
         sidebar.highlight(folder)
+        statusBar.show(folder)
         navBar.update(state.history)
     }
 
@@ -171,7 +204,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         content.setAccessibilityRole(.group)
         content.setAccessibilityIdentifier("content")
 
-        for view in [tabStrip, navBar, content] {
+        for view in [tabStrip, navBar, content, statusBar] {
             view.translatesAutoresizingMaskIntoConstraints = false
             root.addSubview(view)
             view.leadingAnchor.constraint(equalTo: root.leadingAnchor).isActive = true
@@ -194,7 +227,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             navBar.topAnchor.constraint(equalTo: tabStrip.bottomAnchor),
             navBar.heightAnchor.constraint(equalToConstant: 40),
             content.topAnchor.constraint(equalTo: navBar.bottomAnchor),
-            content.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+            content.bottomAnchor.constraint(equalTo: statusBar.topAnchor),
+            statusBar.heightAnchor.constraint(equalToConstant: 22),
+            statusBar.bottomAnchor.constraint(equalTo: root.bottomAnchor),
         ])
         // The divider can only be placed once the split view has its size.
         root.layoutSubtreeIfNeeded()

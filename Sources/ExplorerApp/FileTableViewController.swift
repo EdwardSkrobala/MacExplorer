@@ -12,6 +12,10 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
     var holdsFocusElsewhere: () -> Bool = { false }
     /// Asks whether to open that many items, and calls `proceed` if so.
     var confirmOpen: (_ count: Int, _ proceed: @escaping () -> Void) -> Void = { _, proceed in proceed() }
+    /// Told the selected items whenever they, or what is known about them, may have changed.
+    var onSelectionChange: (([FileItem]) -> Void)?
+    /// True while `update` is changing the rows, during which the selection is in between.
+    private var isUpdating = false
     /// More than this at once is confirmed first.
     private static let unconfirmedOpenLimit = 15
 
@@ -100,6 +104,11 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
         // `state` also reports changes that leave the listing alone, such as leaving a folder.
         guard listed != folder || state.revision != revision else { return }
         revision = state.revision
+        isUpdating = true
+        defer {
+            isUpdating = false
+            reportSelection()
+        }
         let isNewFolder = listed != folder
         let selected = Set(table.selectedRowIndexes.map { items[$0].url })
         let oldURLs = items.map(\.url)
@@ -130,6 +139,14 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
 
         showError(state.listingError)
         moveFocus(isNewFolder: isNewFolder)
+    }
+
+    private func reportSelection() {
+        onSelectionChange?(table.selectedRowIndexes.filter(items.indices.contains).map { items[$0] })
+    }
+
+    func tableViewSelectionDidChange(_ notification: Notification) {
+        if !isUpdating { reportSelection() }
     }
 
     /// Focus goes to a newly listed table, and never stays on a hidden one.

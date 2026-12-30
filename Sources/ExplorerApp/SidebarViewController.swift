@@ -55,8 +55,8 @@ private final class SidebarNode: NSObject {
     private var bookmarks: [String: Data] = [:]
     /// Volumes being ejected, by path.
     private var ejecting: Set<String> = []
-    /// True if the selection was last moved with the keyboard.
-    private var isKeyboardDriven = false
+    /// The folder last chosen with the keyboard, by path, until something else navigates.
+    private var keyboardTarget: String?
     /// Until the saved pins are read, a change would overwrite them.
     private var isLoaded = false
     private var sections: [SidebarNode] = []
@@ -130,7 +130,7 @@ private final class SidebarNode: NSObject {
     private var hasFocus: Bool { view.window?.firstResponder === outline }
 
     /// True while the arrow keys are going through the sidebar, which a new listing must not stop.
-    var keepsFocus: Bool { isKeyboardDriven && hasFocus }
+    var keepsFocus: Bool { keyboardTarget != nil && hasFocus }
 
     /// Reads the sections again, off the main thread.
     func reload() {
@@ -147,6 +147,8 @@ private final class SidebarNode: NSObject {
     /// Selects the row for `folder`, if there is one.
     func highlight(_ folder: URL) {
         current = folder
+        // Back, Up and the like lead elsewhere, and the focus goes on to the content again.
+        if folder.lexicalPath != keyboardTarget { keyboardTarget = nil }
         selectCurrent()
     }
 
@@ -232,7 +234,7 @@ private final class SidebarNode: NSObject {
         // No row: a press that selected one has ended somewhere else.
         guard outline.clickedRow >= 0 else { return selectCurrent() }
         guard let item = node(at: outline.clickedRow)?.item, item.isAvailable else { return }
-        isKeyboardDriven = false
+        keyboardTarget = nil
         onSelect?(item.url)
         onClick?()
     }
@@ -366,7 +368,7 @@ extension SidebarViewController: NSOutlineViewDataSource, NSOutlineViewDelegate 
         guard !isUpdating, event != .leftMouseDown, event != .leftMouseDragged,
               let url = node(at: outline.selectedRow)?.item?.url
         else { return }
-        isKeyboardDriven = event == .keyDown
+        keyboardTarget = event == .keyDown ? url.lexicalPath : nil
         onSelect?(url)
     }
 

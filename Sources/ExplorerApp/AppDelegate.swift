@@ -10,6 +10,11 @@ import AppKit
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = makeMainMenu()
+        switch options.appearance {
+        case "light": NSApp.appearance = NSAppearance(named: .aqua)
+        case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
+        default: break
+        }
 
         let browser = BrowserWindowController(
             start: options.openPath ?? .homeDirectory, persists: !options.uiTest
