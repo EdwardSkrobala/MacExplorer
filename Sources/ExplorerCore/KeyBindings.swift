@@ -1,0 +1,71 @@
+/// A user-triggerable action.
+public enum Command: String, Sendable, Codable, CaseIterable, CodingKeyRepresentable {
+    case goBack, goForward, goUp, openSelection, editAddress, refresh
+    // later milestones append cases; never reorder/rename (persisted)
+}
+
+public struct KeyModifiers: OptionSet, Sendable, Codable, Hashable {
+    public let rawValue: Int
+    public init(rawValue: Int) { self.rawValue = rawValue }
+
+    public static let command = KeyModifiers(rawValue: 1 << 0)
+    public static let option = KeyModifiers(rawValue: 1 << 1)
+    public static let control = KeyModifiers(rawValue: 1 << 2)
+    public static let shift = KeyModifiers(rawValue: 1 << 3)
+}
+
+public struct KeyChord: Sendable, Codable, Hashable {
+    /// Lowercased character, or named key: "return", "delete", "up", "down", "left", "right",
+    /// "f2", "f5", "space", "escape", "tab", "[", "]".
+    public let key: String
+    public let modifiers: KeyModifiers
+
+    public init(key: String, modifiers: KeyModifiers = []) {
+        self.key = key.lowercased()
+        self.modifiers = modifiers
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            key: try values.decode(String.self, forKey: .key),
+            modifiers: try values.decode(KeyModifiers.self, forKey: .modifiers)
+        )
+    }
+}
+
+/// Which chords trigger which command. A chord belongs to at most one command.
+public struct KeyBindings: Sendable, Codable, Equatable {
+    private var chords: [Command: [KeyChord]]
+
+    public static let defaults = KeyBindings(chords: [
+        .goBack: [KeyChord(key: "left", modifiers: .option), KeyChord(key: "[", modifiers: .command)],
+        .goForward: [KeyChord(key: "right", modifiers: .option), KeyChord(key: "]", modifiers: .command)],
+        .goUp: [KeyChord(key: "up", modifiers: .option), KeyChord(key: "up", modifiers: .command)],
+        .openSelection: [KeyChord(key: "return")],
+        .editAddress: [KeyChord(key: "l", modifiers: .command), KeyChord(key: "d", modifiers: .option)],
+        .refresh: [KeyChord(key: "f5"), KeyChord(key: "r", modifiers: .command)],
+    ])
+
+    public func command(for chord: KeyChord) -> Command? {
+        chords.first { $0.value.contains(chord) }?.key
+    }
+
+    public func chords(for command: Command) -> [KeyChord] {
+        chords[command] ?? []
+    }
+
+    /// Replaces the chords of `command`. Returns the commands that lost a chord to it.
+    public mutating func set(_ newChords: [KeyChord], for command: Command) -> [Command] {
+        var lost: [Command] = []
+        for other in Command.allCases where other != command {
+            let kept = self.chords(for: other).filter { !newChords.contains($0) }
+            if kept.count != self.chords(for: other).count {
+                chords[other] = kept
+                lost.append(other)
+            }
+        }
+        chords[command] = newChords
+        return lost
+    }
+}
