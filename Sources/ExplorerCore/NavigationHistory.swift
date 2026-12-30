@@ -1,0 +1,63 @@
+import Foundation
+
+/// Back/forward/recent state of one tab. URLs are compared by standardized path.
+public struct NavigationHistory: Sendable {
+    private static let recentLimit = 10
+
+    public private(set) var current: URL
+    /// Most recent first, deduplicated, at most 10, includes `current`.
+    public private(set) var recent: [URL]
+    private var backStack: [URL] = []
+    private var forwardStack: [URL] = []
+
+    public init(start: URL) {
+        current = start
+        recent = [start]
+    }
+
+    public var canGoBack: Bool { !backStack.isEmpty }
+    public var canGoForward: Bool { !forwardStack.isEmpty }
+    public var canGoUp: Bool { Self.parent(of: current) != nil }
+
+    /// No-op if `url` is the current folder.
+    public mutating func visit(_ url: URL) {
+        guard url.standardizedFileURL.path != current.standardizedFileURL.path else { return }
+        backStack.append(current)
+        forwardStack.removeAll()
+        show(url)
+    }
+
+    public mutating func goBack() -> URL? {
+        guard let url = backStack.popLast() else { return nil }
+        forwardStack.append(current)
+        show(url)
+        return url
+    }
+
+    public mutating func goForward() -> URL? {
+        guard let url = forwardStack.popLast() else { return nil }
+        backStack.append(current)
+        show(url)
+        return url
+    }
+
+    public mutating func goUp() -> URL? {
+        guard let parent = Self.parent(of: current) else { return nil }
+        visit(parent)
+        return parent
+    }
+
+    /// Nil for "/".
+    public static func parent(of url: URL) -> URL? {
+        let url = url.standardizedFileURL
+        return url.path == "/" ? nil : url.deletingLastPathComponent()
+    }
+
+    private mutating func show(_ url: URL) {
+        current = url
+        let path = url.standardizedFileURL.path
+        recent.removeAll { $0.standardizedFileURL.path == path }
+        recent.insert(url, at: 0)
+        if recent.count > Self.recentLimit { recent.removeLast() }
+    }
+}
