@@ -166,7 +166,7 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
         case nil: ""
         case .accessDenied: "You don't have permission to view this folder."
         case .notFound: "This folder no longer exists."
-        case .notADirectory, .other: "This folder can't be opened."
+        case .notADirectory, .other, .cancelled: "This folder can't be opened."
         }
         message.isHidden = error == nil
         scroll.isHidden = error != nil

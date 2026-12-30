@@ -95,8 +95,14 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             command == .editAddress && self?.addressBar.isEditing == false
         }
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, let window else { return event }
+            // A Return still held from opening must not press a sheet's default button.
+            if event.isARepeat, let sheet = window.attachedSheet, event.window === sheet,
+               [36, 76].contains(event.keyCode) {
+                return nil
+            }
             // Not ours if it goes to another window, or to a sheet on this one.
-            guard let self, let window, event.window === window else { return event }
+            guard event.window === window else { return event }
             let isTextInput = window.firstResponder is NSText
             return dispatcher.handle(event, firstResponderIsTextInput: isTextInput) ? nil : event
         }

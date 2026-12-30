@@ -4,14 +4,14 @@ import UniformTypeIdentifiers
 
 /// File icons. Looking one up reads the file, so it happens off the main thread.
 @MainActor final class IconCache {
-    /// What an icon is shared by: the type for a regular file, else the item itself.
+    /// What an icon is shared by: the type for an ordinary file, else the item itself.
     enum Key: Hashable, Sendable {
         case type(UTType)
         case path(String)
 
         init(_ item: FileItem) {
-            if !item.isDirectory, !item.isPackage, !item.isSymlink {
-                self = .type(UTType(filenameExtension: item.url.pathExtension) ?? .data)
+            if let suffix = item.sharedIconExtension {
+                self = .type(UTType(filenameExtension: suffix) ?? .data)
             } else {
                 self = .path(item.url.path(percentEncoded: false))
             }

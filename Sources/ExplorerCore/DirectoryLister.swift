@@ -5,17 +5,19 @@ public enum ListingError: Error, Equatable {
     case notFound(URL)
     case notADirectory(URL)
     case other(URL, String)
+    /// The listing task was cancelled; whoever cancelled it is not waiting for it.
+    case cancelled
 }
 
 public enum DirectoryLister {
     static let nameKeys: Set<URLResourceKey> = [
-        .hasHiddenExtensionKey, .isDirectoryKey, .isPackageKey, .isHiddenKey, .isSymbolicLinkKey,
+        .hasHiddenExtensionKey, .isAliasFileKey, .isDirectoryKey, .isPackageKey, .isHiddenKey, .isSymbolicLinkKey,
     ]
     private static let allKeys = nameKeys.union([
         .fileSizeKey, .contentModificationDateKey, .creationDateKey, .localizedTypeDescriptionKey,
     ])
 
-    /// Lists `folder`, in no particular order. Fails with `.other` if the current task is cancelled.
+    /// Lists `folder`, in no particular order. Fails with `.cancelled` if the current task is cancelled.
     /// Touches the filesystem and blocks: never call on the main thread.
     public static func list(_ folder: URL, showHidden: Bool) throws(ListingError) -> [FileItem] {
         try list(folder, showHidden: showHidden, keys: allKeys)
@@ -23,7 +25,8 @@ public enum DirectoryLister {
 
     /// Like `list`, but without metadata, for a fast first paint: size and dates are nil and
     /// `kind` is empty except for folders. A folder's name is its file name, which `list` may
-    /// replace with a localized one.
+    /// replace with a localized one. Cancellation is only noticed, as `.cancelled`, when it has
+    /// to fall back to Foundation.
     /// Touches the filesystem and blocks: never call on the main thread.
     public static func listNames(_ folder: URL, showHidden: Bool) throws(ListingError) -> [FileItem] {
         // Foundation is the fallback, and words the errors.
@@ -32,6 +35,8 @@ public enum DirectoryLister {
     }
 
     // Bits of the Finder flags, which `<sys/attr.h>` returns as part of the Finder info.
+    private static let finderHasCustomIcon: UInt16 = 0x0400
+    private static let finderIsAlias: UInt16 = 0x8000
     private static let finderExtensionHidden: UInt16 = 0x0010
     private static let finderHasBundle: UInt16 = 0x2000
     private static let finderInvisible: UInt16 = 0x4000
@@ -41,8 +46,37 @@ public enum DirectoryLister {
     /// Nil if the directory cannot be read this way.
     static func bulkNames(_ folder: URL, showHidden: Bool) -> [FileItem]? {
         let resolved = folder.resolvingSymlinksInPath()
+        var items: [FileItem] = []
+        let complete = readEntries(of: resolved) { name, type, finderFlags, flags in
+            let isHidden = name.hasPrefix(".") || flags & UInt32(UF_HIDDEN) != 0
+                || finderFlags & finderInvisible != 0
+            if isHidden, !showHidden { return }
+            let isDirectory = type == VDIR.rawValue
+            // Symlinks, possible packages and hidden extensions need a closer look.
+            if type == VLNK.rawValue || finderFlags & finderExtensionHidden != 0
+                || (isDirectory && (name.contains(".") || finderFlags & finderHasBundle != 0)) {
+                items.append(item(for: resolved.appending(path: name), in: folder, keys: nameKeys))
+                return
+            }
+            items.append(FileItem(
+                url: folder.appending(path: name, directoryHint: isDirectory ? .isDirectory : .notDirectory),
+                name: name.replacingOccurrences(of: ":", with: "/"),
+                isDirectory: isDirectory, isPackage: false, isHidden: isHidden,
+                isSymlink: false, isBrokenSymlink: false,
+                size: nil, dateModified: nil, dateCreated: nil, kind: isDirectory ? "Folder" : "",
+                hasOwnIcon: finderFlags & (finderIsAlias | finderHasCustomIcon) != 0
+            ))
+        }
+        return complete ? items : nil
+    }
+
+    /// Calls `body` with each entry of the directory. False if it cannot be read this way.
+    private static func readEntries(
+        of resolved: URL,
+        _ body: (_ name: String, _ type: fsobj_type_t, _ finderFlags: UInt16, _ flags: UInt32) -> Void
+    ) -> Bool {
         let descriptor = open(resolved.path(percentEncoded: false), O_RDONLY | O_DIRECTORY | O_CLOEXEC)
-        guard descriptor >= 0 else { return nil }
+        guard descriptor >= 0 else { return false }
         defer { close(descriptor) }
 
         let wanted = attrgroup_t(ATTR_CMN_NAME) | attrgroup_t(ATTR_CMN_OBJTYPE)
@@ -54,17 +88,16 @@ public enum DirectoryLister {
         let buffer = UnsafeMutableRawPointer.allocate(byteCount: size, alignment: 8)
         defer { buffer.deallocate() }
 
-        var items: [FileItem] = []
         while true {
             let count = getattrlistbulk(descriptor, &request, buffer, size, 0)
-            if count == 0 { return items }
-            if count < 0 { return nil }
+            if count == 0 { return true }
+            if count < 0 { return false }
             var entry = buffer
             for _ in 0..<count {
                 // Length, the attributes returned, then those in the order of their bits.
                 var field = entry + MemoryLayout<UInt32>.size
                 let returned = field.loadUnaligned(as: attribute_set_t.self)
-                guard returned.commonattr & wanted == wanted else { return nil }
+                guard returned.commonattr & wanted == wanted else { return false }
                 field += MemoryLayout<attribute_set_t>.size
                 let reference = field.loadUnaligned(as: attrreference_t.self)
                 let name = String(
@@ -78,26 +111,19 @@ public enum DirectoryLister {
                 field += 32
                 let flags = field.loadUnaligned(as: UInt32.self)
                 entry += Int(entry.loadUnaligned(as: UInt32.self))
-
-                let isHidden = name.hasPrefix(".") || flags & UInt32(UF_HIDDEN) != 0
-                    || finderFlags & finderInvisible != 0
-                if isHidden, !showHidden { continue }
-                let isDirectory = type == VDIR.rawValue
-                // Symlinks, possible packages and hidden extensions need a closer look.
-                if type == VLNK.rawValue || finderFlags & finderExtensionHidden != 0
-                    || (isDirectory && (name.contains(".") || finderFlags & finderHasBundle != 0)) {
-                    items.append(item(for: resolved.appending(path: name), in: folder, keys: nameKeys))
-                    continue
-                }
-                items.append(FileItem(
-                    url: folder.appending(path: name, directoryHint: isDirectory ? .isDirectory : .notDirectory),
-                    name: name.replacingOccurrences(of: ":", with: "/"),
-                    isDirectory: isDirectory, isPackage: false, isHidden: isHidden,
-                    isSymlink: false, isBrokenSymlink: false,
-                    size: nil, dateModified: nil, dateCreated: nil, kind: isDirectory ? "Folder" : ""
-                ))
+                body(name, type, finderFlags, flags)
             }
         }
+    }
+
+    /// Names of the entries with a custom icon; nil if they have to be asked one by one. Foundation
+    /// has no key for that flag, and a system call per file is too slow for a large folder.
+    private static func customIconNames(_ folder: URL) -> Set<String>? {
+        var names: Set<String> = []
+        let complete = readEntries(of: folder.resolvingSymlinksInPath()) { name, _, finderFlags, _ in
+            if finderFlags & finderHasCustomIcon != 0 { names.insert(name) }
+        }
+        return complete ? names : nil
     }
 
     static func list(
@@ -114,14 +140,17 @@ public enum DirectoryLister {
         } catch {
             throw listingError(error, folder: folder)
         }
+        let customIcons = keys == allKeys ? customIconNames(folder) : nil
         // The slow part of a large listing, so a cancelled task stops here.
         return try contents.map { url throws(ListingError) in
-            guard !Task.isCancelled else { throw .other(folder, "cancelled") }
-            return item(for: url, in: folder, keys: keys)
+            guard !Task.isCancelled else { throw .cancelled }
+            return item(for: url, in: folder, keys: keys, customIcons: customIcons)
         }
     }
 
-    private static func item(for url: URL, in folder: URL, keys: Set<URLResourceKey>) -> FileItem {
+    private static func item(
+        for url: URL, in folder: URL, keys: Set<URLResourceKey>, customIcons: Set<String>? = nil
+    ) -> FileItem {
         let values = try? url.resourceValues(forKeys: keys)
         let isSymlink = values?.isSymbolicLink ?? false
 
@@ -161,8 +190,21 @@ public enum DirectoryLister {
             dateModified: values?.contentModificationDate,
             dateCreated: values?.creationDate,
             // Reading a value that was not prefetched would fetch it, so check the keys.
-            kind: isDirectory ? "Folder" : keys == allKeys ? values?.localizedTypeDescription ?? "" : ""
+            kind: isDirectory ? "Folder" : keys == allKeys ? values?.localizedTypeDescription ?? "" : "",
+            // Only asked of plain files: nothing else shares an icon.
+            hasOwnIcon: !isSymlink && !isRealDirectory
+                && (values?.isAliasFile == true || customIcons?.contains(fileName) ?? hasCustomIcon(url))
         )
+    }
+
+    /// The custom-icon flag of one file, read from its Finder info.
+    private static func hasCustomIcon(_ url: URL) -> Bool {
+        var info = [UInt8](repeating: 0, count: 32)
+        let path = url.path(percentEncoded: false)
+        guard getxattr(path, "com.apple.FinderInfo", &info, info.count, 0, XATTR_NOFOLLOW) == info.count else {
+            return false
+        }
+        return (UInt16(info[8]) << 8 | UInt16(info[9])) & finderHasCustomIcon != 0
     }
 
     private static func listingError(_ error: any Error, folder: URL) -> ListingError {

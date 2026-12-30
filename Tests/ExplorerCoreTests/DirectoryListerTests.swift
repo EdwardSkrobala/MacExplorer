@@ -44,7 +44,39 @@ private func items(in folder: URL, showHidden: Bool = false) throws -> [String: 
             return try DirectoryLister.list(folder, showHidden: false)
         }
 
-        await #expect(throws: ListingError.other(folder, "cancelled")) { try await listing.value }
+        await #expect(throws: ListingError.cancelled) { try await listing.value }
+    }
+
+    /// Both passes must agree, since either one may be what the table shows.
+    @Test func onlyOrdinaryFilesShareAnIconByExtension() throws {
+        let tmp = try TempDir()
+        defer { tmp.remove() }
+        try tmp.file("plain.txt")
+        try tmp.file("tool")
+        try tmp.file("custom.txt")
+        try tmp.dir("Folder")
+        let bookmark = try tmp.url.appending(path: "plain.txt")
+            .bookmarkData(options: .suitableForBookmarkFile)
+        try URL.writeBookmarkData(bookmark, to: tmp.url.appending(path: "alias.txt"))
+        // The custom-icon bit (0x0400) of the Finder flags, 8 bytes into the Finder info.
+        var finderInfo = [UInt8](repeating: 0, count: 32)
+        finderInfo[8] = 0x04
+        let custom = tmp.url.appending(path: "custom.txt").path(percentEncoded: false)
+        try #require(setxattr(custom, "com.apple.FinderInfo", &finderInfo, finderInfo.count, 0, 0) == 0)
+
+        for list in [DirectoryLister.list, DirectoryLister.listNames] {
+            let found = Dictionary(
+                uniqueKeysWithValues: try list(tmp.url, false).map { ($0.url.lastPathComponent, $0) }
+            )
+            #expect(found["plain.txt"]?.sharedIconExtension == "txt")
+            #expect(found["plain.txt"]?.hasOwnIcon == false)
+            #expect(found["alias.txt"]?.hasOwnIcon == true)
+            #expect(found["custom.txt"]?.hasOwnIcon == true)
+            for name in ["alias.txt", "custom.txt", "tool", "Folder"] {
+                let item = try #require(found[name])
+                #expect(item.sharedIconExtension == nil, "\(name)")
+            }
+        }
     }
 
     @Test func hidesDotFilesUnlessShowHidden() throws {

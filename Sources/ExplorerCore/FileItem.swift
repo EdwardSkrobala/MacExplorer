@@ -19,11 +19,19 @@ public struct FileItem: Hashable, Sendable, Identifiable {
     public let dateCreated: Date?
     /// Localized type description, "Folder" for directories.
     public let kind: String
+    /// A Finder alias file, or a file with a custom icon: its icon is not its type's.
+    public let hasOwnIcon: Bool
+
+    /// The extension whose icon this item shares with every such file; nil if it needs its own.
+    public var sharedIconExtension: String? {
+        guard !isDirectory, !isPackage, !isSymlink, !hasOwnIcon, !url.pathExtension.isEmpty else { return nil }
+        return url.pathExtension
+    }
 
     public init(
         url: URL, name: String, isDirectory: Bool, isPackage: Bool, isHidden: Bool,
         isSymlink: Bool, isBrokenSymlink: Bool, size: Int64?, dateModified: Date?,
-        dateCreated: Date?, kind: String
+        dateCreated: Date?, kind: String, hasOwnIcon: Bool = false
     ) {
         self.url = url
         self.name = name
@@ -36,5 +44,6 @@ public struct FileItem: Hashable, Sendable, Identifiable {
         self.dateModified = dateModified
         self.dateCreated = dateCreated
         self.kind = kind
+        self.hasOwnIcon = hasOwnIcon
     }
 }

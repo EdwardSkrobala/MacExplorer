@@ -169,11 +169,11 @@ import os
     ) async -> Result<[FileItem], ListingError> {
         do throws(ListingError) {
             // A superseded load's result is thrown away, so stop as soon as it shows.
-            guard !Task.isCancelled else { throw .other(folder, "cancelled") }
+            guard !Task.isCancelled else { throw .cancelled }
             let items = detailed
                 ? try DirectoryLister.list(folder, showHidden: showHidden)
                 : try DirectoryLister.listNames(folder, showHidden: showHidden)
-            guard !Task.isCancelled else { throw .other(folder, "cancelled") }
+            guard !Task.isCancelled else { throw .cancelled }
             return .success(items.sorted(by: sort))
         } catch {
             return .failure(error)
