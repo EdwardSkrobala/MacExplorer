@@ -147,4 +147,9 @@ Definition of done per feature: unit tests (core) + a ui-check scenario (UI) + b
 
 ## 11. Left to the builder
 
-Exact visual spacing (match Finder), icon caching strategy, internal module layout within targets, test fixture contents, wording of dialogs, app name/icon proposal (to confirm with user).
+Exact visual spacing (match Finder), icon caching strategy, internal module layout within targets, test fixture contents, wording of dialogs, app name/icon details beyond §11.
+
+## 11. Name and icon (user decision, 2026-12-30)
+
+- **Name:** MacExplorer — Dock, menu bar, About, window title fallback, bundle name `MacExplorer.app`. Internal module/target names may stay `Explorer*`.
+- **Icon:** original artwork, no Apple or Microsoft artwork. Standard macOS rounded-square icon; background split vertically like Finder's palette — light sky blue (~#6EC3F4) left, deep blue (~#1E6FD9) right, soft gradient and standard shadow; centred white straight-on 2×2 four-pane window grid crossing the split. No face, no tilted/multicolour logo, no wordmark. Drawn in Swift (CoreGraphics) by a dev script and rendered to `.icns` at all sizes; no third-party tools.
