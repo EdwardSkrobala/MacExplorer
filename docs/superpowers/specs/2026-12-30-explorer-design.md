@@ -191,3 +191,11 @@ Exact visual spacing (match Finder), icon caching strategy, internal module layo
 38. **Split / Join** — Split File… (100 MB / 1 GB / 4 GB FAT32 / custom), parts `name.ext.001…` (7-Zip/Total Commander compatible) + sidecar SHA-256; Join Files… on `.001` rebuilds and verifies; background with progress/cancel (M6 or M7).
 39. **Processes using a file** — "Show Processes Using This…" on file/folder/volume (via `lsof`/libproc), listing name, PID, user with Quit / Force Quit; offered automatically when eject or trash fails with "in use"; other users'/root processes need admin auth (same mechanism as 25B) (M5 or M7).
 40. **Folder sizes** — View ▸ Calculate All Sizes (off by default): Size column fills folder sizes in background for the open folder, cancellable, cached; folders sortable by size (M4).
+
+## 15. Persistent state (user request, 2026-12-30)
+
+41. **Everything survives quit, relaunch, rebuild and reinstall** (bundle id `local.explorer.app` never changes; state lives in its UserDefaults + `~/Library/Application Support/MacExplorer/`). Already persisted in M2: window frame, sidebar visible/width, pinned folders, column order/widths/visibility, sort, folders-on-top, show hidden. Added:
+    - **Where you were:** each window's current folder, Back/Forward history (last 50) and Recent-locations list, selected items and scroll position — restored on launch (missing folders fall back to the nearest existing parent, then Home). **M2 (task 11).**
+    - **Tabs and multiple windows** restored the same way once tabs exist (M5); sessions (feature 36) reuse this format.
+    - **All Settings** (key bindings, terminal app, keep-awake options, check boxes, calculate-all-sizes, frequent-folder counts, templates choice) persisted as they're built (M4–M6); Settings ▸ **Export / Import Settings…** to a JSON file, and **Reset to Defaults**.
+    - Writes are debounced (≤ 1/s) and atomic; a corrupt/unknown stored value falls back to the default for that key only, never crashes. UI-test mode neither reads nor writes any of it.
