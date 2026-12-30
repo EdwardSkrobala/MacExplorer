@@ -62,6 +62,8 @@ struct EngineHooks: Sendable {
     var willRemovePackage: (@Sendable (_ source: URL) -> Void)?
     /// The incomplete copy of a cancelled folder has gone to the Trash.
     var didTrashPartialCopy: (@Sendable (_ trashURL: URL) -> Void)?
+    /// An archive tool is running; called about every 20 ms.
+    var didPollArchiveTool: (@Sendable (_ tool: String, _ cancel: () -> Void) -> Void)?
     /// Makes every volume behave as one without a Trash.
     var hasNoTrash = false
 }

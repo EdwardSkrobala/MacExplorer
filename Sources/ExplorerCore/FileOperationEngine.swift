@@ -36,6 +36,7 @@ final class FileOperationEngine {
     private var doneItems = 0
     private var reportedBytes: Int64 = 0
     private var currentName = ""
+    private var isIndeterminate = false
     private let start = ContinuousClock.now
     private var lastReport: ContinuousClock.Instant?
 
@@ -67,6 +68,8 @@ final class FileOperationEngine {
             case let .mergeInto(source, target): try await merge(source, into: target)
             case let .batchRename(renames):
                 try await batchRename(renames.map { (FS.path($0.0), $0.1) })
+            case let .compress(items, format): try await compress(items, format: format)
+            case let .extract(archive): try await extract(archive)
             }
         } catch {
             // Only cancellation gets this far; what was done is recorded.
@@ -106,7 +109,7 @@ final class FileOperationEngine {
         case .trash: some.map { .trash($0) }
         case .duplicate: some.map { .duplicate($0) }
         // One item, done whole or not at all.
-        case .createFolder, .createFile, .rename: operation
+        case .createFolder, .createFile, .rename, .compress, .extract: operation
         // All or none, so what is left after a failure is not the operation's to repeat.
         case .mergeInto, .deletePermanently, .batchRename: nil
         }
@@ -324,7 +327,8 @@ final class FileOperationEngine {
         progress.yield(OperationProgress(
             completedBytes: reportedBytes, totalBytes: totalBytes,
             completedItems: min(doneItems, totalItems), totalItems: totalItems,
-            currentName: currentName, eta: eta
+            currentName: currentName, eta: isIndeterminate ? nil : eta,
+            isIndeterminate: isIndeterminate && doneItems < totalItems
         ))
     }
 
@@ -1213,6 +1217,152 @@ final class FileOperationEngine {
         guard checked != nil else { return }
         _ = try await mergeFolder(source, into: target, mode: .move, records: true)
     }
+
+    // MARK: - Compress and extract
+
+    /// Runs `work` with a hidden folder of its own in `folder`, so on the same volume, which is
+    /// gone afterwards however the work ended.
+    private func staging(in folder: String, _ work: (String) throws -> Void) throws {
+        let staging = FS.join(folder, ".macexplorer-\(UUID().uuidString).partial")
+        try FS.makeDirectory(staging)
+        defer { FS.discard(staging) }
+        try work(staging)
+    }
+
+    private func runTool(_ tool: String, _ arguments: [String], staging: String, output: String = "output") throws {
+        try ArchiveService.run(
+            tool, arguments, output: FS.join(staging, output), errors: FS.join(staging, "errors"),
+            isCancelled: { flag.isSet },
+            poll: {
+                report()
+                hooks.didPollArchiveTool?(tool, flag.set)
+            }
+        )
+    }
+
+    /// Renames something finished in a staging folder to a free name in `folder`.
+    private func deliver(_ staged: String, to folder: String, as name: String, isDirectory: Bool) throws {
+        try checkCancelled()
+        let free = uniqueName(name, in: folder, style: .keepBoth, isDirectory: isDirectory)
+        let target = FS.join(folder, free)
+        let isFolder = FS.isDirectory(try FS.existingInfo(staged))
+        try commit(staged, to: target)
+        record(FS.url(target, isDirectory: isFolder))
+    }
+
+    private func compress(_ items: [URL], format: ArchiveFormat) async throws {
+        let paths = items.map(FS.path)
+        guard let first = paths.first else { return }
+        totalItems = 1
+        isIndeterminate = true
+        currentName = FS.name(first)
+        for path in paths { totalBytes += try measure(path).bytes }
+        report(force: true)
+
+        _ = try await attempt(first) {
+            let infos = try paths.map { path in
+                do { return try FS.existingInfo(path) } catch {
+                    throw FS.Failure(error.localizedDescription, path: path)
+                }
+            }
+            let folder = FS.parent(first)
+            var base = "Archive"
+            if paths.count == 1 {
+                base = FS.isDirectory(infos[0]) ? FS.name(first) : UniqueName.split(FS.name(first)).0
+            }
+            let name = base + "." + format.fileExtension
+            currentName = name
+
+            try staging(in: folder) { staging in
+                let archive = FS.join(staging, "archive." + format.fileExtension)
+                switch format {
+                case .zip:
+                    let options = ["-c", "-k", "--sequesterRsrc"]
+                    // Given a symlink, ditto would archive what it points to.
+                    if paths.count == 1, infos[0].st_mode & S_IFMT != S_IFLNK {
+                        // For a file, "keepParent" would archive the folder it is in too.
+                        let keep = FS.isDirectory(infos[0]) ? ["--keepParent"] : []
+                        try runTool(ArchiveService.ditto, options + keep + [first, archive], staging: staging)
+                    } else {
+                        let clones = FS.join(staging, "items")
+                        try FS.makeDirectory(clones)
+                        let device = try FS.existingInfo(clones).st_dev
+                        var copied: Int64 = 0
+                        for (path, info) in zip(paths, infos) {
+                            try copyTree(
+                                path, to: FS.join(clones, FS.name(path)), canClone: info.st_dev == device,
+                                copied: &copied
+                            )
+                        }
+                        try runTool(ArchiveService.ditto, options + [clones, archive], staging: staging)
+                    }
+                case .sevenZip:
+                    var arguments = ["-c", "--format", "7zip", "-f", archive]
+                    for path in paths {
+                        let name = FS.name(path)
+                        // bsdtar reads "@name" as an archive to include, and "-name" as an option.
+                        let safe = name.hasPrefix("@") || name.hasPrefix("-") ? "./" + name : name
+                        arguments += ["-C", FS.parent(path), safe]
+                    }
+                    try runTool(ArchiveService.bsdtar, arguments, staging: staging)
+                }
+                try deliver(archive, to: folder, as: name, isDirectory: false)
+            }
+        }
+        finishItem(bytes: totalBytes)
+    }
+
+    private func extract(_ url: URL) async throws {
+        let archive = FS.path(url)
+        totalItems = 1
+        isIndeterminate = true
+        currentName = FS.name(archive)
+        _ = try await attempt(archive) {
+            // An archive reached through a symlink is read from its target, extracted beside the link.
+            let source = FS.path(url.resolvingSymlinksInPath())
+            totalBytes = Int64(try FS.existingInfo(source).st_size)
+            report(force: true)
+            try ArchiveService.checkSignature(source)
+
+            let folder = FS.parent(archive)
+            try staging(in: folder) { staging in
+                try runTool(ArchiveService.bsdtar, ["-t", "-f", source], staging: staging, output: "listing")
+                let listing = try Data(contentsOf: FS.url(FS.join(staging, "listing"), isDirectory: false))
+                try ArchiveService.checkListing(String(decoding: listing, as: UTF8.self))
+
+                let contents = FS.join(staging, "contents")
+                try FS.makeDirectory(contents)
+                try runTool(ArchiveService.bsdtar, ["-x", "-f", source, "-C", contents], staging: staging)
+
+                let links = try ArchiveService.symlinks(at: contents)
+                if let link = links.first(where: { !ArchiveService.staysInside($0, root: contents) }) {
+                    throw FS.Failure(
+                        "The archive was not extracted: the link \u{201C}\(FS.name(link))\u{201D} points outside it."
+                    )
+                }
+                try ArchiveService.copyQuarantine(from: source, to: contents)
+
+                // Finder's metadata folder, should bsdtar not have merged it, is not an item.
+                let names = try FS.children(contents).filter { $0 != "__MACOSX" }
+                // One item goes out by itself, unless a link in it needs what is around it.
+                if names.count == 1 {
+                    let only = FS.join(contents, names[0])
+                    let isDirectory = FS.isDirectory(try FS.existingInfo(only))
+                    let selfContained = try ArchiveService.symlinks(at: only).allSatisfy {
+                        $0 != only && ArchiveService.staysInside($0, root: only)
+                    }
+                    if selfContained {
+                        try deliver(only, to: folder, as: names[0], isDirectory: isDirectory)
+                        return
+                    }
+                }
+                try deliver(
+                    contents, to: folder, as: UniqueName.split(FS.name(archive)).0, isDirectory: true
+                )
+            }
+        }
+        finishItem(bytes: totalBytes)
+    }
 }
 
 extension FileOperation {
@@ -1228,6 +1378,8 @@ extension FileOperation {
         case .rename, .batchRename: "Rename"
         case .duplicate: "Duplicate"
         case .mergeInto: "Merge"
+        case .compress: "Compress"
+        case .extract: "Extract"
         }
     }
 }
