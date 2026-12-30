@@ -7,12 +7,15 @@ private func item(
     folder: Bool = false,
     size: Int64? = nil,
     modified: TimeInterval? = nil,
+    created: TimeInterval? = nil,
+    added: TimeInterval? = nil,
     kind: String = "Document"
 ) -> FileItem {
     FileItem(
         url: URL(filePath: "/x/\(name)"), name: name, isDirectory: folder, isPackage: false,
         isHidden: false, isSymlink: false, isBrokenSymlink: false, size: size,
-        dateModified: modified.map { Date(timeIntervalSince1970: $0) }, dateCreated: nil, kind: kind
+        dateModified: modified.map { Date(timeIntervalSince1970: $0) }, dateCreated: created.map { Date(timeIntervalSince1970: $0) },
+        dateAdded: added.map { Date(timeIntervalSince1970: $0) }, kind: kind
     )
 }
 
@@ -47,6 +50,29 @@ private func names(_ items: [FileItem], _ key: SortKey, ascending: Bool = true, 
     @Test func nilDatesLast() {
         let items = [item("none"), item("new", modified: 200), item("old", modified: 100)]
         #expect(names(items, .dateModified) == ["old", "new", "none"])
+    }
+
+    @Test func sortByExtension() {
+        let items = [item("b.txt"), item("c.PNG"), item("none"), item("a.txt")]
+
+        #expect(items[0].fileExtension == "txt")
+        #expect(items[2].fileExtension == "")
+        #expect(names(items, .fileExtension) == ["c.PNG", "a.txt", "b.txt", "none"])
+        #expect(names(items, .fileExtension, ascending: false) == ["b.txt", "a.txt", "c.PNG", "none"])
+    }
+
+    @Test func sortByDateAddedNilLast() {
+        let items = [item("none"), item("new", added: 200), item("old", added: 100)]
+
+        #expect(names(items, .dateAdded) == ["old", "new", "none"])
+        #expect(names(items, .dateAdded, ascending: false) == ["new", "old", "none"])
+    }
+
+    @Test func sortByDateCreatedNilLast() {
+        let items = [item("none"), item("new", created: 200), item("old", created: 100)]
+
+        #expect(names(items, .dateCreated) == ["old", "new", "none"])
+        #expect(names(items, .dateCreated, ascending: false) == ["new", "old", "none"])
     }
 
     @Test func kindThenName() {

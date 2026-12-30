@@ -1,6 +1,7 @@
 /// A user-triggerable action.
 public enum Command: String, Sendable, Codable, CaseIterable, CodingKeyRepresentable {
     case goBack, goForward, goUp, openSelection, editAddress, refresh
+    case toggleSidebar, toggleHiddenFiles
     // later milestones append cases; never reorder/rename (persisted)
 }
 
@@ -17,7 +18,7 @@ public struct KeyModifiers: OptionSet, Sendable, Codable, Hashable {
 
 public struct KeyChord: Sendable, Codable, Hashable {
     /// Lowercased character, or named key: "return", "delete", "up", "down", "left", "right",
-    /// "f2", "f5", "space", "escape", "tab", "[", "]".
+    /// "f2", "f5", "space", "escape", "tab", "[", "]", ".".
     public let key: String
     public let modifiers: KeyModifiers
 
@@ -55,6 +56,8 @@ public struct KeyBindings: Sendable, Codable, Equatable {
         .openSelection: [KeyChord(key: "return")],
         .editAddress: [KeyChord(key: "l", modifiers: .command), KeyChord(key: "d", modifiers: .option)],
         .refresh: [KeyChord(key: "f5"), KeyChord(key: "r", modifiers: .command)],
+        .toggleSidebar: [KeyChord(key: "s", modifiers: [.control, .command])],
+        .toggleHiddenFiles: [KeyChord(key: ".", modifiers: [.command, .shift])],
     ])
 
     private init(chords: [Command: [KeyChord]]) {

@@ -232,6 +232,8 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
         case .kind: item.kind
         case .size: Formatters.size(item)
         case .name: item.name
+        // No columns show these yet.
+        case .dateCreated, .dateAdded, .fileExtension: ""
         }
         return cell
     }

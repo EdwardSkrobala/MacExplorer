@@ -14,7 +14,8 @@ public enum DirectoryLister {
         .hasHiddenExtensionKey, .isAliasFileKey, .isDirectoryKey, .isPackageKey, .isHiddenKey, .isSymbolicLinkKey,
     ]
     private static let allKeys = nameKeys.union([
-        .fileSizeKey, .contentModificationDateKey, .creationDateKey, .localizedTypeDescriptionKey,
+        .fileSizeKey, .contentModificationDateKey, .creationDateKey, .addedToDirectoryDateKey,
+        .localizedTypeDescriptionKey,
     ])
 
     /// Lists `folder`, in no particular order. Fails with `.cancelled` if the current task is cancelled.
@@ -189,6 +190,7 @@ public enum DirectoryLister {
             size: isDirectory || isRealDirectory ? nil : values?.fileSize.map(Int64.init),
             dateModified: values?.contentModificationDate,
             dateCreated: values?.creationDate,
+            dateAdded: values?.addedToDirectoryDate,
             // Reading a value that was not prefetched would fetch it, so check the keys.
             kind: isDirectory ? "Folder" : keys == allKeys ? values?.localizedTypeDescription ?? "" : "",
             // Only asked of plain files: nothing else shares an icon.
