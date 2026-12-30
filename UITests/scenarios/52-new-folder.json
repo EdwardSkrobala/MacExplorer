@@ -1,0 +1,25 @@
+{
+  "name": "new-folder",
+  "open": "$BUILD/opsfixtures",
+  "steps": [
+    {"assertRowCount": {"id": "fileTable", "equals": 4}},
+    {"key": "n", "mods": ["command", "shift"]},
+    {"assertFocused": "renameField"},
+    {"assertValue": {"id": "renameField", "equals": "New folder"}},
+    {"screenshot": "new-folder"},
+    {"type": "Reports"},
+    {"key": "return"},
+    {"assertSelectedName": {"id": "fileTable", "equals": "Reports"}},
+    {"assertRowCount": {"id": "fileTable", "equals": 5}},
+    {"shell": "test -d \"$BUILD/opsfixtures/Reports\" && test ! -e \"$BUILD/opsfixtures/New folder\""},
+    {"key": "n", "mods": ["command", "shift"]},
+    {"assertFocused": "renameField"},
+    {"key": "escape"},
+    {"assertSelectedName": {"id": "fileTable", "equals": "New folder"}},
+    {"key": "n", "mods": ["command", "shift"]},
+    {"assertFocused": "renameField"},
+    {"assertValue": {"id": "renameField", "equals": "New folder (2)"}},
+    {"key": "escape"},
+    {"assertRowCount": {"id": "fileTable", "equals": 7}}
+  ]
+}

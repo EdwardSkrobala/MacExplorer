@@ -16,7 +16,8 @@ public actor FileOperationQueue {
         self.hooks = hooks
     }
 
-    public func run(
+    /// Internal: the app starts operations with `UndoJournal.perform`, which records them.
+    func run(
         _ operation: FileOperation, conflicts: @escaping ConflictResolver, errors: @escaping ErrorResolver
     ) -> OperationHandle {
         start(conflicts: conflicts, errors: errors) { await $0.run(operation) }

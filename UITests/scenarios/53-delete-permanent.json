@@ -1,0 +1,27 @@
+{
+  "name": "delete-permanent",
+  "open": "$BUILD/opsfixtures",
+  "steps": [
+    {"assertRowCount": {"id": "fileTable", "equals": 4}},
+    {"clickRow": {"id": "fileTable", "title": "mxops-beta.txt"}},
+    {"key": "delete", "mods": ["shift"]},
+    {"waitFor": "confirmDelete"},
+    {"sleepMs": 500},
+    {"screenshot": "delete-confirm"},
+    {"key": "return"},
+    {"assertHidden": "confirmDelete"},
+    {"assertRowCount": {"id": "fileTable", "equals": 4}},
+    {"key": "delete", "mods": ["shift"]},
+    {"waitFor": "confirmDelete"},
+    {"key": "escape"},
+    {"assertHidden": "confirmDelete"},
+    {"shell": "test -e \"$BUILD/opsfixtures/mxops-beta.txt\""},
+    {"key": "delete", "mods": ["option", "command"]},
+    {"waitFor": "confirmDelete"},
+    {"click": "confirmDelete"},
+    {"assertRowCount": {"id": "fileTable", "equals": 3}},
+    {"assertNoRow": {"id": "fileTable", "title": "mxops-beta.txt"}},
+    {"assertSelectedName": {"id": "fileTable", "equals": "mxops-gamma.txt"}},
+    {"shell": "test ! -e \"$BUILD/opsfixtures/mxops-beta.txt\""}
+  ]
+}

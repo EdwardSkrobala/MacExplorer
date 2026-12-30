@@ -3,17 +3,83 @@ import ExplorerCore
 
 /// Says when the user has made a selection gesture, even one that leaves the selection as it
 /// was, for which there is no selection-changed notification.
-private final class GestureTableView: NSTableView {
+private final class GestureTableView: NSTableView, NSMenuItemValidation {
     var onSelectionGesture: (() -> Void)?
+    /// The mouse button is down on the table, which must not change its rows meanwhile: the click
+    /// would land on another one.
+    private(set) var isTrackingClick = false
+    var onClickTracked: (() -> Void)?
+    /// A click on the name of the row that was already the only one selected, and no second click
+    /// after it: Finder's way to start renaming.
+    var onRenameClick: ((_ row: Int) -> Void)?
+    /// Whether a point of the table is on the name shown in that row.
+    var isOnName: (NSPoint, _ row: Int) -> Bool = { _, _ in false }
+    var undoTitle: () -> String? = { nil }
+    var redoTitle: () -> String? = { nil }
+    var onUndo: (() -> Void)?
+    var onRedo: (() -> Void)?
+    private var renameClick: Task<Void, Never>?
+
+    func cancelRenameClick() {
+        renameClick?.cancel()
+        renameClick = nil
+    }
 
     override func mouseDown(with event: NSEvent) {
-        let pressed = row(at: convert(event.locationInWindow, from: nil))
+        cancelRenameClick()
+        let point = convert(event.locationInWindow, from: nil)
+        let pressed = row(at: point)
+        let wasSole = selectedRowIndexes == [pressed] && window?.firstResponder === self
+            && window?.isKeyWindow == true
+        isTrackingClick = true
         super.mouseDown(with: event)
+        isTrackingClick = false
+        onClickTracked?()
         // The second click of a double-click opens; the first has been reported.
         if pressed >= 0, event.clickCount == 1 { onSelectionGesture?() }
+        guard wasSole, event.clickCount == 1, selectedRowIndexes == [pressed],
+              event.modifierFlags.isDisjoint(with: [.command, .shift, .option, .control]),
+              isOnName(point, pressed), let window else { return }
+        // A drag is not a click.
+        let down = window.convertPoint(toScreen: event.locationInWindow)
+        let up = NSEvent.mouseLocation
+        guard hypot(up.x - down.x, up.y - down.y) < 4 else { return }
+        renameClick = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(NSEvent.doubleClickInterval))
+            guard !Task.isCancelled, let self, selectedRowIndexes == [pressed],
+                  self.window?.firstResponder === self else { return }
+            onRenameClick?(pressed)
+        }
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        cancelRenameClick()
+        super.scrollWheel(with: event)
+    }
+
+    // MARK: - Undo
+
+    /// In the chain only while the table has focus: a text field keeps its own text undo.
+    @objc func undo(_ sender: Any?) { onUndo?() }
+    @objc func redo(_ sender: Any?) { onRedo?() }
+
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        switch menuItem.action {
+        case #selector(undo(_:)):
+            let title = undoTitle()
+            menuItem.title = title ?? "Undo"
+            return title != nil
+        case #selector(redo(_:)):
+            let title = redoTitle()
+            menuItem.title = title ?? "Redo"
+            return title != nil
+        default:
+            return true
+        }
     }
 
     override func keyDown(with event: NSEvent) {
+        cancelRenameClick()
         super.keyDown(with: event)
         if Self.selects(event) { onSelectionGesture?() }
     }
@@ -37,12 +103,24 @@ private final class GestureTableView: NSTableView {
     }
 }
 
+/// A scroll area lists only what it scrolls and its scrollers to accessibility, which would leave
+/// out the rename field beside the table.
+private final class FileScrollView: NSScrollView {
+    weak var editor: NSView?
+
+    override func accessibilityChildren() -> [Any]? {
+        let children = super.accessibilityChildren() ?? []
+        guard let editor, editor.superview != nil else { return children }
+        return children + NSAccessibility.unignoredChildren(from: [editor])
+    }
+}
+
 /// The current folder as a sortable list, or the reason it cannot be listed.
 final class FileTableViewController: NSViewController, NSTableViewDataSource, NSTableViewDelegate,
     NSMenuDelegate {
     private let state: BrowserState
     private let table = GestureTableView()
-    private let scroll = NSScrollView()
+    private let scroll = FileScrollView()
     private let message = NSTextField(labelWithString: "")
     private let icons = IconCache()
     /// False in UI tests, which neither read nor write the user's columns.
@@ -68,6 +146,18 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
     /// More than this at once is confirmed first.
     private static let unconfirmedOpenLimit = 15
 
+    private let renameEditor = RenameEditor()
+    /// The name typed for the item at `url` is to be applied.
+    var onRename: ((_ url: URL, _ typed: String) -> Void)?
+    var onUndo: (() -> Void)? { didSet { table.onUndo = onUndo } }
+    var onRedo: (() -> Void)? { didSet { table.onRedo = onRedo } }
+    var undoTitle: () -> String? = { nil } { didSet { table.undoTitle = undoTitle } }
+    var redoTitle: () -> String? = { nil } { didSet { table.redoTitle = redoTitle } }
+    /// Changes whenever the user selects something or goes elsewhere, so that a selection meant
+    /// for the outcome of an operation does not override theirs.
+    private(set) var selectionTicket = 0
+    /// What to select once it is listed.
+    private var pending: (urls: [URL], rename: Bool)?
     /// What the table shows; `state` may be ahead of it until `update()`.
     private var items: [FileItem] = []
     private var folder: URL?
@@ -89,6 +179,7 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
         makeTable()
 
         scroll.documentView = table
+        scroll.editor = renameEditor.field
         scroll.hasVerticalScroller = true
         scroll.hasHorizontalScroller = true
         scroll.autohidesScrollers = true
@@ -175,10 +266,18 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
         table.dataSource = self
         table.delegate = self
         table.onSelectionGesture = { [weak self] in
+            self?.userSelected()
             self?.restoring = nil
             self?.isSelectionUsers = true
             self?.reportSelection()
         }
+        table.onClickTracked = { [weak self] in self?.update() }
+        table.onRenameClick = { [weak self] row in
+            guard let self, items.indices.contains(row) else { return }
+            beginRename(items[row].url)
+        }
+        table.isOnName = { [weak self] point, row in self?.isOnName(point, row: row) ?? false }
+        renameEditor.onCommit = { [weak self] url, typed in self?.onRename?(url, typed) }
         table.target = self
         table.doubleAction = #selector(openClickedRow)
     }
@@ -260,15 +359,22 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
     func update() {
         guard let listed = state.listedFolder else { return }
         // `state` also reports changes that leave the listing alone, such as leaving a folder.
-        guard listed != folder || state.revision != revision else { return }
+        guard listed != folder || state.revision != revision, !table.isTrackingClick else { return }
         revision = state.revision
+        table.cancelRenameClick()
+        let isNewFolder = listed != folder
+        if isNewFolder {
+            // Gone elsewhere with a name typed: it is applied, while the rows are still its own.
+            renameEditor.finish(commit: true)
+            selectionTicket += 1
+            pending = nil
+        }
         isUpdating = true
         defer {
             isRefreshing = false
             isUpdating = false
             reportSelection()
         }
-        let isNewFolder = listed != folder
         let selected = Set(table.selectedRowIndexes.map { items[$0].url })
         let oldURLs = items.map(\.url)
         items = state.items
@@ -304,6 +410,8 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
         restorePlace(rowsMoved: isNewFolder || oldURLs != items.map(\.url))
         showError(state.listingError)
         moveFocus(isNewFolder: isNewFolder)
+        followRename()
+        applyPending()
     }
 
     // MARK: - Where we were
@@ -372,6 +480,7 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
 
     func tableViewSelectionDidChange(_ notification: Notification) {
         guard !isUpdating else { return }
+        userSelected()
         isSelectionUsers = true
         reportSelection()
     }
@@ -397,18 +506,119 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
         isRefreshing = true
     }
 
+    private func userSelected() {
+        selectionTicket += 1
+        pending = nil
+    }
+
+    // MARK: - After an operation
+
+    var selectedItems: [FileItem] {
+        table.selectedRowIndexes.filter(items.indices.contains).map { items[$0] }
+    }
+
+    /// True if the rows are those of the folder we are in.
+    var isListingCurrent: Bool { folder == state.history.current && state.listingError == nil }
+
+    /// Every file name shown.
+    var listedNames: [String] { items.map(\.url.lastPathComponent) }
+
+    /// Selects `urls` as soon as they are listed, and then, if asked, starts renaming the first.
+    /// Does nothing if the user has selected something or gone elsewhere since `ticket`.
+    func selectWhenListed(_ urls: [URL], ticket: Int, rename: Bool = false) {
+        guard ticket == selectionTicket, !urls.isEmpty else { return }
+        pending = (urls, rename)
+        applyPending()
+    }
+
+    private func applyPending() {
+        guard let pending else { return }
+        let rows = pending.urls.compactMap(row(of:))
+        guard let first = rows.first else { return }
+        if rows.count == pending.urls.count { self.pending = nil }
+        select(rows: IndexSet(rows))
+        table.scrollRowToVisible(first)
+        if pending.rename, !holdsFocusElsewhere() { beginRename(items[first].url) }
+    }
+
+    /// The row to select when those in `removed` are about to go: the first one after them, else
+    /// the last one before them.
+    static func rowToSelect(afterRemoving removed: IndexSet, count: Int) -> Int? {
+        guard let first = removed.first, let last = removed.last else { return nil }
+        if last + 1 < count { return last + 1 }
+        return (0..<first).reversed().first
+    }
+
+    /// Moves the selection off the selected rows, which are about to be removed.
+    func selectNeighbourOfSelection() {
+        let row = Self.rowToSelect(afterRemoving: table.selectedRowIndexes, count: items.count)
+        select(rows: row.map { [$0] } ?? [])
+        if let row { table.scrollRowToVisible(row) }
+    }
+
+    // MARK: - Renaming
+
+    private var nameColumn: Int {
+        table.column(withIdentifier: NSUserInterfaceItemIdentifier(SortKey.name.rawValue))
+    }
+
+    private func nameFrame(row: Int) -> NSRect {
+        table.frameOfCell(atColumn: nameColumn, row: row)
+    }
+
+    private func isOnName(_ point: NSPoint, row: Int) -> Bool {
+        guard items.indices.contains(row) else { return false }
+        let cell = nameFrame(row: row)
+        let text = (items[row].name as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 0)])
+        return point.x >= cell.minX + 24 && point.x <= min(cell.maxX, cell.minX + 28 + text.width)
+    }
+
+    var isRenaming: Bool { renameEditor.url != nil }
+
+    /// Puts an editor over the name of `url`; `typed` is what to start from, after a name that
+    /// could not be used.
+    func beginRename(_ url: URL, typed: String? = nil) {
+        guard isListingCurrent, let row = row(of: url), view.window != nil else { return }
+        renameEditor.finish(commit: true)
+        table.cancelRenameClick()
+        select(rows: [row])
+        table.scrollRowToVisible(row)
+        let item = items[row]
+        let name = item.url.lastPathComponent
+        let text = typed ?? name
+        // A folder's dots are part of its name.
+        let base = item.isDirectory ? text : UniqueName.split(text).0
+        renameEditor.begin(
+            item.url, text: text, selecting: (base as NSString).length, in: table, frame: nameFrame(row: row)
+        )
+    }
+
+    /// Keeps the editor over its item as the rows change; the edit ends only if the item has gone.
+    private func followRename() {
+        guard let url = renameEditor.url else { return }
+        if state.listingError == nil, let row = row(of: url) {
+            renameEditor.move(to: nameFrame(row: row))
+        } else {
+            renameEditor.finish(commit: false)
+        }
+    }
+
+    private func select(rows: IndexSet) {
+        let wasUpdating = isUpdating
+        isUpdating = true
+        table.selectRowIndexes(rows, byExtendingSelection: false)
+        isUpdating = wasUpdating
+        isSelectionUsers = false
+        if !isUpdating { reportSelection() }
+    }
+
     /// Selects the file at `url`, if it is listed.
     func select(_ url: URL) {
         if let row = row(of: url) { select(row: row) }
     }
 
     private func select(row: Int) {
-        let wasUpdating = isUpdating
-        isUpdating = true
-        table.selectRowIndexes([row], byExtendingSelection: false)
-        isUpdating = wasUpdating
-        isSelectionUsers = false
-        if !isUpdating { reportSelection() }
+        select(rows: [row])
         table.scrollRowToVisible(row)
     }
 

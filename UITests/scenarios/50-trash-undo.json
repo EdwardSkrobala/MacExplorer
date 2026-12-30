@@ -1,0 +1,29 @@
+{
+  "name": "trash-undo",
+  "cleanup": ["rm -f \"$HOME/.Trash/mxops-alpha.txt\" 2>/dev/null || true"],
+  "open": "$BUILD/opsfixtures",
+  "steps": [
+    {"assertRowCount": {"id": "fileTable", "equals": 4}},
+    {"clickRow": {"id": "fileTable", "title": "mxops-alpha.txt"}},
+    {"key": "delete"},
+    {"assertRowCount": {"id": "fileTable", "equals": 3}},
+    {"assertNoRow": {"id": "fileTable", "title": "mxops-alpha.txt"}},
+    {"assertSelectedName": {"id": "fileTable", "equals": "mxops-beta.txt"}},
+    {"assertValue": {"id": "addressBar", "equals": "$BUILD/opsfixtures"}},
+    {"shell": "test ! -e \"$BUILD/opsfixtures/mxops-alpha.txt\""},
+    {"key": "z", "mods": ["command"]},
+    {"assertRowCount": {"id": "fileTable", "equals": 4}},
+    {"assertSelectedName": {"id": "fileTable", "equals": "mxops-alpha.txt"}},
+    {"shell": "test \"$(cat \"$BUILD/opsfixtures/mxops-alpha.txt\")\" = alpha"},
+    {"screenshot": "trash-undone"},
+    {"key": "z", "mods": ["command", "shift"]},
+    {"assertRowCount": {"id": "fileTable", "equals": 3}},
+    {"key": "z", "mods": ["command"]},
+    {"assertRowCount": {"id": "fileTable", "equals": 4}},
+    {"clickRow": {"id": "fileTable", "title": "mxops-alpha.txt"}},
+    {"key": "delete", "mods": ["command"]},
+    {"assertRowCount": {"id": "fileTable", "equals": 3}},
+    {"key": "z", "mods": ["command"]},
+    {"assertRowCount": {"id": "fileTable", "equals": 4}}
+  ]
+}

@@ -17,6 +17,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
     private let statusBar = StatusBarView()
     private let sizer = SelectionSizer()
     private let volumes = VolumeMonitor()
+    private let operations: OperationsController
     private var isShowingAlert = false
     /// Nil if where we are is neither restored nor saved.
     private let saver: WindowStateSaver?
@@ -24,8 +25,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
     private var bookmark: (path: String, data: Data?)?
 
     /// Starts in `open`, or else where the last run left off, or else at home.
-    init(open: URL?, persists: Bool, saver: WindowStateSaver? = nil) {
+    init(open: URL?, persists: Bool, operations: OperationsController, saver: WindowStateSaver? = nil) {
         self.saver = saver
+        self.operations = operations
         let saved = saver?.load()
         var history = saved?.history ?? NavigationHistory(start: open ?? .homeDirectory)
         if let open { history.visit(open) }
@@ -58,6 +60,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         }
         state.onReveal = { [weak self] in self?.fileTable.select($0) }
         state.onBrokenLink = { [weak self] in self?.showBrokenLinkAlert() }
+        state.onOpenFailed = { [weak self] in self?.showOpenFailedAlert($0) }
+        setUpFileOperations()
         fileTable.confirmOpen = { [weak self] in self?.confirmOpening($0, proceed: $1) }
         setUpStatusBar()
         setUpCommands()
@@ -208,10 +212,16 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
             },
             .toggleSidebar: { [weak self] in self?.split.toggle() },
             .toggleHiddenFiles: { [weak self] in self?.state.showHidden.toggle() },
+            .moveToTrash: { [weak self] in self?.withTarget { self?.operations.moveToTrash($0) } },
+            .deletePermanently: { [weak self] in self?.withTarget { self?.operations.deletePermanently($0) } },
+            .duplicate: { [weak self] in self?.withTarget { self?.operations.duplicate($0) } },
+            .rename: { [weak self] in self?.withTarget { self?.operations.rename($0) } },
+            .newFolder: { [weak self] in self?.withTarget { self?.operations.newFolder($0) } },
+            .newTextDocument: { [weak self] in self?.withTarget { self?.operations.newTextDocument($0) } },
+            .undo: { [weak self] in self?.withTarget { self?.operations.undo($0) } },
+            .redo: { [weak self] in self?.withTarget { self?.operations.redo($0) } },
         ]
-        dispatcher.isAvailable = { [weak self] command in
-            command != .openSelection || self?.fileTable.isFocused == true
-        }
+        dispatcher.isAvailable = { [weak self] in self?.isAvailable($0) ?? false }
         dispatcher.worksWhileTyping = { [weak self] command in
             command == .editAddress && self?.addressBar.isEditing == false
         }
@@ -229,6 +239,64 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         }
     }
 
+    // MARK: - File operations
+
+    private var target: OperationsTarget? {
+        window.map { OperationsTarget(window: $0, table: fileTable, state: state) }
+    }
+
+    private func withTarget(_ work: (OperationsTarget) -> Void) {
+        if let target { work(target) }
+    }
+
+    private func setUpFileOperations() {
+        fileTable.onRename = { [weak self] url, typed in
+            self?.withTarget { self?.operations.applyRename($0, of: url, to: typed) }
+        }
+        fileTable.onUndo = { [weak self] in self?.withTarget { self?.operations.undo($0) } }
+        fileTable.onRedo = { [weak self] in self?.withTarget { self?.operations.redo($0) } }
+        fileTable.undoTitle = { [weak operations] in operations?.undoTitle }
+        fileTable.redoTitle = { [weak operations] in operations?.redoTitle }
+    }
+
+    /// Whether a command makes sense right now. Those on the selected files need the table to have
+    /// focus, and those not yet built are never available.
+    private func isAvailable(_ command: Command) -> Bool {
+        switch command {
+        case .openSelection, .moveToTrash, .deletePermanently, .duplicate, .rename, .undo, .redo:
+            fileTable.isFocused
+        case .newFolder, .newTextDocument:
+            fileTable.isListingCurrent && !(window?.firstResponder is NSText) && window?.attachedSheet == nil
+        case .compress, .extract, .mergeInto:
+            false
+        default:
+            true
+        }
+    }
+
+    private func run(_ command: Command) {
+        if isAvailable(command) { dispatcher.handlers[command]?() }
+    }
+
+    @objc func menuNewFolder(_ sender: Any?) { run(.newFolder) }
+    @objc func menuNewTextDocument(_ sender: Any?) { run(.newTextDocument) }
+    @objc func menuDuplicate(_ sender: Any?) { run(.duplicate) }
+    @objc func menuRename(_ sender: Any?) { run(.rename) }
+    @objc func menuMoveToTrash(_ sender: Any?) { run(.moveToTrash) }
+    @objc func menuDeletePermanently(_ sender: Any?) { run(.deletePermanently) }
+    @objc func menuCompressZip(_ sender: Any?) { run(.compress) }
+    @objc func menuCompress7z(_ sender: Any?) { run(.compress) }
+    @objc func menuExtract(_ sender: Any?) { run(.extract) }
+    @objc func menuMergeInto(_ sender: Any?) { run(.mergeInto) }
+
+    private static let menuCommands: [Selector: Command] = [
+        #selector(menuNewFolder): .newFolder, #selector(menuNewTextDocument): .newTextDocument,
+        #selector(menuDuplicate): .duplicate, #selector(menuRename): .rename,
+        #selector(menuMoveToTrash): .moveToTrash, #selector(menuDeletePermanently): .deletePermanently,
+        #selector(menuCompressZip): .compress, #selector(menuCompress7z): .compress,
+        #selector(menuExtract): .extract, #selector(menuMergeInto): .mergeInto,
+    ]
+
     // MARK: - View menu
 
     @objc func toggleHiddenFiles(_ sender: Any?) {
@@ -243,7 +311,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         switch menuItem.action {
         case #selector(toggleHiddenFiles): menuItem.state = state.showHidden ? .on : .off
         case #selector(toggleSidebarPane): menuItem.title = split.isCollapsed ? "Show Sidebar" : "Hide Sidebar"
-        default: break
+        default:
+            if let action = menuItem.action, let command = Self.menuCommands[action] {
+                let needsSelection = command != .newFolder && command != .newTextDocument
+                return isAvailable(command) && !(needsSelection && fileTable.selectedItems.isEmpty)
+            }
         }
         return true
     }
@@ -272,6 +344,15 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         isShowingAlert = true
         let alert = NSAlert()
         alert.messageText = "The item can't be opened because the original can't be found."
+        alert.beginSheetModal(for: window) { [weak self] _ in self?.isShowingAlert = false }
+    }
+
+    private func showOpenFailedAlert(_ item: FileItem) {
+        guard !isShowingAlert, let window else { return }
+        isShowingAlert = true
+        let alert = NSAlert()
+        alert.messageText = "\u{201C}\(item.name)\u{201D} can't be opened."
+        alert.informativeText = "No application could open it."
         alert.beginSheetModal(for: window) { [weak self] _ in self?.isShowingAlert = false }
     }
 

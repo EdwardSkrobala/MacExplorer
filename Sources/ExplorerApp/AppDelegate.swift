@@ -3,9 +3,12 @@ import AppKit
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
     private let options: LaunchOptions
     private var browser: BrowserWindowController?
+    /// One for the app, so that Undo covers what was done in any window.
+    private let operations: OperationsController
 
     init(options: LaunchOptions) {
         self.options = options
+        operations = OperationsController(playsSounds: !options.uiTest)
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -19,7 +22,8 @@ import AppKit
         // A UI test restores only from the throwaway suite it names, never the user's defaults.
         let defaults = options.uiTest ? options.stateSuite.flatMap { UserDefaults(suiteName: $0) } : .standard
         let browser = BrowserWindowController(
-            open: options.openPath, persists: !options.uiTest, saver: defaults.map(WindowStateSaver.init)
+            open: options.openPath, persists: !options.uiTest, operations: operations,
+            saver: defaults.map(WindowStateSaver.init)
         )
         if let window = browser.window {
             if options.uiTest {
@@ -46,7 +50,7 @@ import AppKit
     private func makeMainMenu() -> NSMenu {
         let windowMenu = makeWindowMenu()
         let menu = NSMenu()
-        for submenu in [makeAppMenu(), makeEditMenu(), makeViewMenu(), windowMenu] {
+        for submenu in [makeAppMenu(), makeFileMenu(), makeEditMenu(), makeViewMenu(), windowMenu] {
             let item = NSMenuItem()
             item.submenu = submenu
             menu.addItem(item)
@@ -72,6 +76,41 @@ import AppKit
         )
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit MacExplorer", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        return menu
+    }
+
+    /// No targets: the actions reach the browser window through the responder chain.
+    private func makeFileMenu() -> NSMenu {
+        let menu = NSMenu(title: "File")
+        func add(
+            _ title: String, _ action: Selector, to menu: NSMenu, key: String = "",
+            modifiers: NSEvent.ModifierFlags = .command
+        ) {
+            let item = menu.addItem(withTitle: title, action: action, keyEquivalent: key)
+            item.keyEquivalentModifierMask = modifiers
+        }
+        func submenu(_ title: String) -> NSMenu {
+            let child = NSMenu(title: title)
+            menu.addItem(withTitle: title, action: nil, keyEquivalent: "").submenu = child
+            return child
+        }
+        add("New Folder", #selector(BrowserWindowController.menuNewFolder), to: menu, key: "n",
+            modifiers: [.command, .shift])
+        add("Text Document", #selector(BrowserWindowController.menuNewTextDocument), to: submenu("New"))
+        menu.addItem(.separator())
+        add("Duplicate", #selector(BrowserWindowController.menuDuplicate), to: menu, key: "d")
+        let f2 = String(UnicodeScalar(UInt16(NSF2FunctionKey)).map(Character.init) ?? " ")
+        add("Rename", #selector(BrowserWindowController.menuRename), to: menu, key: f2, modifiers: [])
+        let compress = submenu("Compress")
+        add("Zip", #selector(BrowserWindowController.menuCompressZip), to: compress)
+        add("7z", #selector(BrowserWindowController.menuCompress7z), to: compress)
+        add("Extract", #selector(BrowserWindowController.menuExtract), to: menu)
+        add("Merge Into\u{2026}", #selector(BrowserWindowController.menuMergeInto), to: menu)
+        menu.addItem(.separator())
+        // Backspace, which is how a menu names the Delete key.
+        add("Move to Trash", #selector(BrowserWindowController.menuMoveToTrash), to: menu, key: "\u{8}")
+        add("Delete Permanently", #selector(BrowserWindowController.menuDeletePermanently), to: menu,
+            key: "\u{8}", modifiers: [.command, .option])
         return menu
     }
 

@@ -1,0 +1,274 @@
+import AppKit
+import ExplorerCore
+
+/// The window a file command acts in.
+@MainActor struct OperationsTarget {
+    let window: NSWindow
+    let table: FileTableViewController
+    let state: BrowserState
+}
+
+/// Runs the file commands: one per app, with the queue and the undo journal. Shows what needs
+/// asking, and selects what an operation made.
+@MainActor final class OperationsController {
+    private let queue = FileOperationQueue()
+    private let journal = UndoJournal()
+    /// What the Edit menu names; nil while there is nothing to do or an operation is running.
+    private(set) var undoTitle: String?
+    private(set) var redoTitle: String?
+    private var running = 0
+    private let playsSounds: Bool
+
+    init(playsSounds: Bool) {
+        self.playsSounds = playsSounds
+    }
+
+    // MARK: - Commands
+
+    func moveToTrash(_ target: OperationsTarget) {
+        let urls = target.table.selectedItems.map(\.url)
+        guard target.table.isListingCurrent, !urls.isEmpty else { return }
+        // At once, so that the next press is on the next item, not on one already going.
+        target.table.selectNeighbourOfSelection()
+        let ticket = target.table.selectionTicket
+        Task {
+            let result = await perform(.trash(urls), in: target)
+            if playsSounds, result.undo != nil { NSSound(named: "dragToTrash")?.play() }
+            // What would not go is selected again.
+            target.table.selectWhenListed(result.errors.map(\.url), ticket: ticket)
+        }
+    }
+
+    func deletePermanently(_ target: OperationsTarget) {
+        let urls = target.table.selectedItems.map(\.url)
+        guard target.table.isListingCurrent, !urls.isEmpty, target.window.attachedSheet == nil else { return }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        let items = urls.count == 1 ? "1 item" : "\(urls.count.formatted()) items"
+        alert.messageText = "Permanently delete \(items)?"
+        alert.informativeText = "You can't undo this action."
+        let delete = alert.addButton(withTitle: "Delete")
+        delete.hasDestructiveAction = true
+        delete.keyEquivalent = ""
+        delete.setAccessibilityIdentifier("confirmDelete")
+        let cancel = alert.addButton(withTitle: "Cancel")
+        cancel.setAccessibilityIdentifier("cancelDelete")
+        cancel.keyEquivalent = "\u{1b}"
+        // Return as well as Escape must be the safe answer, and a button has only one key.
+        let returnCancels = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak alert, weak cancel] event in
+            guard event.window === alert?.window, [36, 76].contains(event.keyCode) else { return event }
+            cancel?.performClick(nil)
+            return nil
+        }
+        alert.beginSheetModal(for: target.window) { [self] response in
+            if let returnCancels { NSEvent.removeMonitor(returnCancels) }
+            guard response == .alertFirstButtonReturn else { return }
+            target.table.selectNeighbourOfSelection()
+            Task { _ = await perform(.deletePermanently(urls), in: target) }
+        }
+    }
+
+    func duplicate(_ target: OperationsTarget) {
+        let urls = target.table.selectedItems.map(\.url)
+        guard target.table.isListingCurrent, !urls.isEmpty else { return }
+        let ticket = target.table.selectionTicket
+        Task {
+            let result = await perform(.duplicate(urls), in: target)
+            target.table.selectWhenListed(result.created, ticket: ticket)
+        }
+    }
+
+    func newFolder(_ target: OperationsTarget) {
+        create(.createFolder(in: target.state.history.current, name: nil), in: target)
+    }
+
+    func newTextDocument(_ target: OperationsTarget) {
+        create(.createFile(in: target.state.history.current, name: nil, template: nil), in: target)
+    }
+
+    private func create(_ operation: FileOperation, in target: OperationsTarget) {
+        guard target.table.isListingCurrent else { return }
+        let ticket = target.table.selectionTicket
+        // The new row is renamed in the table, which therefore needs focus.
+        target.table.focus()
+        Task {
+            let result = await perform(operation, in: target)
+            target.table.selectWhenListed(result.created, ticket: ticket, rename: true)
+        }
+    }
+
+    /// One item is renamed in place, several together.
+    func rename(_ target: OperationsTarget) {
+        let items = target.table.selectedItems
+        guard target.table.isListingCurrent, let first = items.first else { return }
+        if items.count == 1 {
+            target.table.beginRename(first.url)
+        } else {
+            BatchRenameSheet.present(items: items, in: target.window)
+        }
+    }
+
+    /// What is wrong with renaming `old` to `new`, as far as the names alone tell; nil if nothing.
+    static func renameProblem(_ new: String, old: String) -> String? {
+        if new.isEmpty { return "You must type a name." }
+        if new == "." || new == ".." { return "\u{201C}\(new)\u{201D} is not a valid name." }
+        // A ":" the name already has may stay.
+        if new.contains("/") || new.contains("\0") || (new.contains(":") && !old.contains(":")) {
+            return "A name can't contain \u{201C}:\u{201D} or \u{201C}/\u{201D}."
+        }
+        if new.utf8.count > 255 { return "That name is too long." }
+        return nil
+    }
+
+    /// Applies a name typed in the table. One that can't be used is said so, and edited again.
+    func applyRename(_ target: OperationsTarget, of url: URL, to typed: String) {
+        let old = url.lastPathComponent
+        guard !typed.utf8.elementsEqual(old.utf8) else { return }
+        if let problem = Self.renameProblem(typed, old: old) {
+            refuse(typed, of: url, because: problem, in: target)
+            return
+        }
+        let ticket = target.table.selectionTicket
+        Task {
+            // The first failure is reported below, so there is nothing to ask.
+            let result = await perform(.rename(url, to: typed), in: target) { _ in (.cancel, false) }
+            if let error = result.errors.first {
+                refuse(typed, of: url, because: error.message, in: target)
+            } else {
+                target.table.selectWhenListed(result.created, ticket: ticket)
+            }
+        }
+    }
+
+    private func refuse(_ typed: String, of url: URL, because message: String, in target: OperationsTarget) {
+        // A turn later: the edit may be ending because of a click still being handled.
+        Task {
+            let alert = NSAlert()
+            alert.messageText = "The name \u{201C}\(typed)\u{201D} can't be used."
+            alert.informativeText = message
+            await alert.beginSheetModal(for: target.window)
+            target.table.focus()
+            target.table.beginRename(url, typed: typed)
+        }
+    }
+
+    // MARK: - Undo and redo
+
+    func undo(_ target: OperationsTarget) {
+        let ticket = target.table.selectionTicket
+        Task {
+            began()
+            let result = await journal.undo(using: queue)
+            await ended()
+            guard let result else { return }
+            finish(result, in: target, ticket: ticket)
+            if !result.errors.isEmpty { report(result.errors, title: "Not everything could be undone.", in: target) }
+        }
+    }
+
+    func redo(_ target: OperationsTarget) {
+        let ticket = target.table.selectionTicket
+        Task {
+            began()
+            let result = await journal.redo(
+                using: queue, conflicts: conflictResolver(target.window), errors: errorResolver(target.window)
+            )
+            await ended()
+            if let result { finish(result, in: target, ticket: ticket) }
+        }
+    }
+
+    private func finish(_ result: OperationResult, in target: OperationsTarget, ticket: Int) {
+        target.state.reload()
+        target.table.selectWhenListed(result.created, ticket: ticket)
+    }
+
+    // MARK: - Running
+
+    /// Runs `operation` as a new action, then lists the folder again.
+    private func perform(
+        _ operation: FileOperation, in target: OperationsTarget, errors: ErrorResolver? = nil
+    ) async -> OperationResult {
+        began()
+        let result = await journal.perform(
+            operation, using: queue, conflicts: conflictResolver(target.window),
+            errors: errors ?? errorResolver(target.window, isBatch: operation.isBatchRename)
+        )
+        await ended()
+        target.state.reload()
+        return result
+    }
+
+    private func began() {
+        running += 1
+        undoTitle = nil
+        redoTitle = nil
+    }
+
+    private func ended() async {
+        running -= 1
+        let undo = await journal.undoTitle
+        let redo = await journal.redoTitle
+        guard running == 0 else { return }
+        undoTitle = undo
+        redoTitle = redo
+    }
+
+    // MARK: - Asking
+
+    /// Stands in until the conflict sheet is built. Always answers: with no window, by skipping.
+    private func conflictResolver(_ window: NSWindow) -> ConflictResolver {
+        { [weak window] request in
+            await Self.ask(request, in: window)
+        }
+    }
+
+    private func errorResolver(_ window: NSWindow, isBatch: Bool = false) -> ErrorResolver {
+        { [weak window] error in
+            await Self.ask(error, isBatch: isBatch, in: window)
+        }
+    }
+
+    private static func ask(_ request: ConflictRequest, in window: NSWindow?) async -> (ConflictChoice, Bool) {
+        guard let window, window.isVisible else { return (.skip, false) }
+        let alert = NSAlert()
+        alert.messageText = "\u{201C}\(request.existing.lastPathComponent)\u{201D} already exists."
+        for title in ["Replace", "Skip", "Keep Both"] { alert.addButton(withTitle: title) }
+        // Return must not replace.
+        alert.buttons[0].keyEquivalent = ""
+        alert.buttons[1].keyEquivalent = "\r"
+        switch await alert.beginSheetModal(for: window) {
+        case .alertFirstButtonReturn: return (.replace, false)
+        case .alertThirdButtonReturn: return (.keepBoth, false)
+        default: return (.skip, false)
+        }
+    }
+
+    private static func ask(_ error: OperationError, isBatch: Bool, in window: NSWindow?) async -> (ErrorChoice, Bool) {
+        guard let window, window.isVisible else { return (.cancel, false) }
+        let alert = NSAlert()
+        alert.messageText = "\u{201C}\(error.url.lastPathComponent)\u{201D} couldn't be processed."
+        alert.informativeText = error.message
+        // A batch rename is all or none, so there is nothing to skip to.
+        let choices: [(String, ErrorChoice)] = isBatch
+            ? [("Cancel", .cancel), ("Retry", .retry)]
+            : [("Skip", .skip), ("Retry", .retry), ("Cancel", .cancel)]
+        for (title, _) in choices { alert.addButton(withTitle: title) }
+        let response = await alert.beginSheetModal(for: window)
+        let index = response.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
+        return (choices.indices.contains(index) ? choices[index].1 : .cancel, false)
+    }
+
+    private func report(_ errors: [OperationError], title: String, in target: OperationsTarget) {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = errors.prefix(5).map(\.message).joined(separator: "\n")
+        alert.beginSheetModal(for: target.window)
+    }
+}
+
+private extension FileOperation {
+    var isBatchRename: Bool {
+        if case .batchRename = self { true } else { false }
+    }
+}

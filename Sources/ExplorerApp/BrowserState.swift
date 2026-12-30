@@ -38,6 +38,8 @@ import os
     var onReveal: ((URL) -> Void)?
     /// The user tried to open a symlink whose target is gone. The window that owns us says so.
     var onBrokenLink: (() -> Void)?
+    /// No application would open the item.
+    var onOpenFailed: ((FileItem) -> Void)?
 
     private static let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "Explorer", category: "browser")
 
@@ -221,6 +223,7 @@ import os
             navigate(to: item.url)
         } else if !NSWorkspace.shared.open(item.url) {
             Self.log.error("could not open \(item.url.path, privacy: .private)")
+            onOpenFailed?(item)
         }
     }
 
