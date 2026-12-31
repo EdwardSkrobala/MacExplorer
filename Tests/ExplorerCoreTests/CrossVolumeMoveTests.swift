@@ -47,6 +47,27 @@ struct DiskImage {
 struct CrossVolumeMoveTests {
     private func names(_ count: Int) -> [String] { (0..<count).map { String(format: "%02d", $0) } }
 
+    @Test func olderGroupsSurviveAMoveUndoneAcrossVolumes() async throws {
+        let disk = try DiskImage()
+        defer { disk.remove() }
+        let tmp = try TempDir()
+        defer { tmp.remove() }
+        let journal = UndoJournal()
+        let queue = FileOperationQueue()
+        let file = try tmp.file("a", bytes: 10)
+        let renamed = tmp.url.appending(path: "b")
+        for operation in [FileOperation.rename(file, to: "b"), .move([renamed], to: disk.url)] {
+            _ = await journal.perform(
+                operation, using: queue, conflicts: { _ in (.skip, false) }, errors: { _ in (.skip, false) }
+            )
+        }
+
+        // Undoing the move makes a new file, which the rename's undo must still accept.
+        #expect(await journal.undo(using: queue)?.errors.map(\.message) == [])
+        #expect(await journal.undo(using: queue)?.errors.map(\.message) == [])
+        #expect(file.exists)
+    }
+
     @Test(arguments: [false, true])
     func cancelAfterSomeFilesMovedExactlyThose(asFolder: Bool) async throws {
         let disk = try DiskImage()

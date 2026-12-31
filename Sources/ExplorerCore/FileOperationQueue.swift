@@ -72,6 +72,10 @@ struct EngineHooks: Sendable {
     var didTrashPartialCopy: (@Sendable (_ trashURL: URL) -> Void)?
     /// An archive tool is running; called about every 20 ms.
     var didPollArchiveTool: (@Sendable (_ tool: String, _ cancel: () -> Void) -> Void)?
+    /// Something is about to be put at `target`, which was free when last looked at.
+    var willCommit: (@Sendable (_ target: String) -> Void)?
+    /// Stands in for the rename of a move, and answers 0 or an error number.
+    var renameIntoPlace: (@Sendable (_ source: String, _ target: String) -> Int32)?
     /// Makes every volume behave as one without a Trash.
     var hasNoTrash = false
     /// Stands in for `FileManager.trashItem`, and answers where the item went.
