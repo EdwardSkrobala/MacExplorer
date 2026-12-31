@@ -10,6 +10,8 @@ Read this first in every session, whichever agent you are. Update it at the end 
 
 ## Open issues carried forward
 
+- **Idle memory bench now 78–80 MB (budget < 60)** — also on the unchanged v0.6.0 code (0d07275), which measured 45–48 MB earlier on 2026-12-31. Likely environmental (macOS state or framework change), not M5b code. Before v0.7.0: reboot, re-run `make bench` on main and on the branch; if main is still ~80 MB, find what grew (e.g. `footprint`/`vmmap --summary` on the bench app) and decide whether to fix it or re-baseline the budget.
+
 - **`make bench` idle_memory_mb fails: 78–80 MB against < 60.** Measured the same (80 MB) on 0d07275, before Task 1, so it is not from dual pane. Not investigated (M1 noted ~52 MB). Resolve before releasing v0.7.0.
 - Dual pane: the workspace file is now version 2; v0.6.0 will not read it (starts fresh if downgraded). Recently closed tabs' second pane does not follow a volume rename. Divider drag and drag between panes have no UI scenario; try them by hand.
 - Tabs: minimum width 60 pt; tabs that don't fit are hidden with no overflow menu yet (reach them with ⌃Tab / ⌘1–9). Add an overflow menu.
@@ -21,6 +23,8 @@ Read this first in every session, whichever agent you are. Update it at the end 
 - Full lists: `docs/superpowers/notes/m*-carryover.md`.
 
 ## Log
+
+- 2026-12-31 — Claude verified M5b Task 1 (88f2a5f): 373+6 tests pass, ui-check 66/66 (agent run), bench passes except idle memory (environmental, see Open issues). The Qwen task 1 attempt didn't compile; it's kept on branch qwen/m5b-task1-attempt. Next: Task 2 (Quick Look).
 
 - 2026-12-31 — M5b Task 1 done by Claude Sonnet (88f2a5f). An earlier Qwen attempt did not compile; it is kept on `qwen/m5b-task1-attempt` and the task was redone from the plan. Next: Task 2 Quick Look.
 
