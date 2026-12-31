@@ -1,6 +1,7 @@
 {
   "name": "table-package",
   "open": "$FIXTURES",
+  "cleanup": ["sleep 1; for i in 1 2 3; do osascript -e 'tell application \"System Events\" to tell process \"CoreServicesUIAgent\"' -e 'repeat with w in windows' -e 'if ((value of static texts of w) as text) contains \"Pkg.app\" then click button \"OK\" of w' -e 'end repeat' -e 'end tell' >/dev/null 2>&1 || true; done"],
   "steps": [
     {"waitFor": "fileTable"},
     {"assertRowCount": {"id": "fileTable", "equals": 9}},

@@ -138,6 +138,35 @@ struct AXClient {
         outsideMenuBar(role: kAXMenuItemRole) { self.title($0) == title }
     }
 
+    /// The frame of the app's main window, and of the text in it that reads `text`.
+    func mainWindow() -> CGRect? {
+        element(app, kAXMainWindowAttribute).flatMap(frame)
+    }
+
+    func frameInMainWindow(ofText text: String) -> CGRect? {
+        var queue = element(app, kAXMainWindowAttribute).map { [$0] } ?? []
+        var next = 0
+        while next < queue.count, next < 20_000 {
+            let found = queue[next]
+            next += 1
+            if value(found) == text { return frame(found) }
+            queue += elements(found, kAXChildrenAttribute)
+        }
+        return nil
+    }
+
+    /// The item of an open context menu at `path`, submenus included, open or not.
+    func contextMenuItem(_ path: [String]) -> AXUIElement? {
+        guard let first = path.first, var current = menuItem(titled: first) else { return nil }
+        for title in path.dropFirst() {
+            let menus = elements(current, kAXChildrenAttribute)
+            let items = menus.flatMap { elements($0, kAXChildrenAttribute) }
+            guard let next = items.first(where: { self.title($0) == title }) else { return nil }
+            current = next
+        }
+        return current
+    }
+
     /// The item of the menu bar at `path`, found and pressed without opening the menus.
     func menuBarItem(_ path: [String]) -> AXUIElement? {
         var current = element(app, kAXMenuBarAttribute)

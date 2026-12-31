@@ -76,7 +76,7 @@ enum FileSystem {
     /// True if the folder at `path` is where a volume is mounted.
     static func isVolumeRoot(_ path: String, _ info: stat) -> Bool {
         guard isDirectory(info) else { return false }
-        if let parent = self.info(parent(path)), parent.st_dev != info.st_dev { return true }
+        if let parent = folderInfo(parent(path)), parent.st_dev != info.st_dev { return true }
         var volume = statfs()
         guard statfs(path, &volume) == 0 else { return false }
         let mountPoint = withUnsafeBytes(of: volume.f_mntonname) {
@@ -106,6 +106,13 @@ enum FileSystem {
     static func info(_ path: String) -> stat? {
         var info = stat()
         return lstat(path, &info) == 0 ? info : nil
+    }
+
+    /// What `path` leads to, following a link; nil if nothing. For the folder an item is in, which
+    /// may be reached through one.
+    static func folderInfo(_ path: String) -> stat? {
+        var info = stat()
+        return stat(path, &info) == 0 ? info : nil
     }
 
     static func existingInfo(_ path: String) throws -> stat {

@@ -129,10 +129,12 @@ struct Runner {
     let client: AXClient
     let keys: KeySender
     let screens: URL
+    let finder: Finder
 
-    init(process: Process, screens: URL) {
+    init(process: Process, screens: URL, finder: Finder) {
         self.process = process
         self.screens = screens
+        self.finder = finder
         client = AXClient(pid: process.processIdentifier)
         keys = KeySender(pid: process.processIdentifier)
     }
@@ -187,6 +189,19 @@ struct Runner {
             return point == nil ? "\(target.id) has no frame" : nil
         }
         return point!
+    }
+
+    /// Every right-click here is for a context menu, and now and then one opens none.
+    private func openContextMenu(on target: Target, timeoutMs: Int) throws {
+        for attempt in 1...3 {
+            let at = try point(of: target, timeoutMs: timeoutMs)
+            try checkMouse(at: at)
+            try MouseSender.click(at, right: true)
+            if (try? eventually(1500) { _ in client.hasOpenMenu ? nil : "no menu" }) != nil { return }
+            guard attempt < 3 else { break }
+            print("note: no menu after a right-click on \(target.id), trying again")
+        }
+        throw ScenarioError("no context menu opened on \(target.id)")
     }
 
     /// The mouse is the real one: it must not click into anything but the app under test.
@@ -285,20 +300,63 @@ struct Runner {
             try MouseSender.click(at)
             settle()
         case .rightClick(let target):
-            // Every right-click here is for a context menu, and now and then one opens none.
-            for attempt in 1...3 {
-                let at = try point(of: target, timeoutMs: step.timeoutMs)
-                try checkMouse(at: at)
-                try MouseSender.click(at, right: true)
-                if (try? eventually(1500) { _ in client.hasOpenMenu ? nil : "no menu" }) != nil { break }
-                guard attempt < 3 else { throw ScenarioError("no context menu opened on \(target.id)") }
-                print("note: no menu after a right-click on \(target.id), trying again")
+            try openContextMenu(on: target, timeoutMs: step.timeoutMs)
+        case .contextMenu(let target, let path):
+            try openContextMenu(on: target, timeoutMs: step.timeoutMs)
+            var item: AXUIElement?
+            try eventually(step.timeoutMs) { _ in
+                item = client.contextMenuItem(path)
+                guard let item else { return "the context menu has no \(path.joined(separator: " > "))" }
+                return client.isEnabled(item) == false ? "\(path.joined(separator: " > ")) is disabled" : nil
             }
-        case .drag(let from, let to):
+            guard let item, client.press(item) else { throw ScenarioError("cannot choose \(path)") }
+            usleep(800_000)
+            guard !client.hasOpenMenu else { throw ScenarioError("the menu is still open after \(path)") }
+        case .finder(let action, let path, let names, let target):
+            switch action {
+            case .dragIn, .dragOut:
+                guard let target else { throw ScenarioError("a finder drag needs a \"target\" in the app") }
+                let inApp = try point(of: target, timeoutMs: step.timeoutMs)
+                // The app on top, so that only the pressed Finder window comes forward.
+                _ = try finder.window(on: path)
+                try activate()
+                usleep(500_000)
+                if action == .dragIn {
+                    let file = try finder.point(of: names.first ?? "", in: path)
+                    try checkMouse(at: inApp)
+                    try finder.check(file, in: path)
+                    try MouseSender.drag(from: file, via: inApp, holdMs: 500, to: inApp)
+                } else {
+                    // Finder does not always take a synthetic drag's drop, so it is tried again
+                    // for as long as the dragged row is still there.
+                    for attempt in 1...5 {
+                        guard let from = try? point(of: target, timeoutMs: 500) else { break }
+                        try activate()
+                        usleep(500_000)
+                        let room = try finder.emptyPoint(in: path)
+                        // Both ends are checked: a drop anywhere else would move the file there.
+                        try checkMouse(at: from)
+                        try finder.check(room, in: path)
+                        if attempt > 1 { print("note: Finder did not take the drop, trying again") }
+                        try MouseSender.drag(from: from, via: CGPoint(x: room.x, y: room.y - 120), holdMs: 800, to: room)
+                        usleep(2_000_000)
+                    }
+                }
+                usleep(800_000)
+            case .open: try finder.open(path)
+            case .select: try finder.select(names, in: path)
+            case .copy: try finder.press("c", in: path)
+            case .paste: try finder.press("v", in: path)
+            case .assertSelection: try finder.assertSelection(names, in: path)
+            case .close: try finder.closeWindows()
+            }
+        case .drag(let from, let to, let via, let holdMs):
             let start = try point(of: from, timeoutMs: step.timeoutMs)
             let end = try point(of: to, timeoutMs: step.timeoutMs)
+            let rest = try via.map { try point(of: $0, timeoutMs: step.timeoutMs) }
             try checkMouse(at: start, end)
-            try MouseSender.drag(from: start, to: end)
+            if let rest { try checkMouse(at: rest) }
+            try MouseSender.drag(from: start, via: rest, holdMs: holdMs, to: end)
             // The drop is animated, and the views it changes are read off the main thread.
             usleep(800_000)
         case .chooseMenuItem(let title):
@@ -411,6 +469,8 @@ func run(scenarioFile: URL, app: URL, fixtures: URL) -> Bool {
         let scenario = try Scenario.load(
             scenarioFile,
             variables: [
+                // The breadcrumb of build/opsfixtures.
+                "$OPSSEGMENT": String(fixtures.deletingLastPathComponent().pathComponents.count),
                 "$FIXTURES": fixtures.path, "$HOME": NSHomeDirectory(),
                 "$BUILD": fixtures.deletingLastPathComponent().path,
             ]
@@ -423,6 +483,14 @@ func run(scenarioFile: URL, app: URL, fixtures: URL) -> Bool {
             }
         }
         for command in scenario.setup { try runShell(command) }
+        // Whatever happens, no window that a finder step opened is left behind.
+        let finder = Finder(root: fixtures.deletingLastPathComponent().appending(path: "opsfixtures"))
+        let usesFinder = scenario.steps.contains { if case .finder = $0.action { true } else { false } }
+        defer {
+            if usesFinder {
+                do { try finder.closeWindows() } catch { print("cleanup of \(name): \(error)") }
+            }
+        }
 
         let env = scenario.env.merging(["EXPLORER_UI_TEST": "1"]) { $1 }
         let screens = app.deletingLastPathComponent().appending(path: "screens")
@@ -445,7 +513,7 @@ func run(scenarioFile: URL, app: URL, fixtures: URL) -> Bool {
         var interrupts = killOnInterrupt(process.processIdentifier)
         defer { interrupts.forEach { $0.cancel() } }
 
-        var runner = Runner(process: process, screens: screens)
+        var runner = Runner(process: process, screens: screens, finder: finder)
         try runner.waitForWindow()
         for step in scenario.steps {
             stepNumber += 1
@@ -459,7 +527,7 @@ func run(scenarioFile: URL, app: URL, fixtures: URL) -> Bool {
             process = try Runner.launch(app, arguments: [], env: env)
             interrupts.forEach { $0.cancel() }
             interrupts = killOnInterrupt(process.processIdentifier)
-            runner = Runner(process: process, screens: screens)
+            runner = Runner(process: process, screens: screens, finder: finder)
             try runner.waitForWindow()
         }
         print("PASS \(name)")

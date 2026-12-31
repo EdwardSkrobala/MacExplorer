@@ -38,10 +38,11 @@ import ExplorerCore
     private static let fileCommands: Set<Command> = [
         .moveToTrash, .deletePermanently, .rename, .newFolder, .newTextDocument, .duplicate, .undo, .redo,
         .compress, .extract, .mergeInto,
+        .copy, .cut, .paste, .pasteMove, .invertSelection,
     ]
     private static let oncePerPress: Set<Command> = [
         .openSelection, .moveToTrash, .deletePermanently, .rename, .newFolder, .newTextDocument, .duplicate,
-        .compress, .extract, .mergeInto,
+        .compress, .extract, .mergeInto, .copy, .cut, .paste, .pasteMove, .openTerminal,
     ]
 }
 

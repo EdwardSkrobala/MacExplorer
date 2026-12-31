@@ -1,0 +1,32 @@
+{
+  "name": "copy-paste",
+  "open": "$BUILD/opsfixtures",
+  "steps": [
+    {"assertRowCount": {"id": "fileTable", "equals": 4}},
+    {"clickRow": {"id": "fileTable", "title": "mxops-alpha.txt"}},
+    {"key": "c", "mods": ["command"]},
+    {"shell": "test \"$(pbpaste)\" = mxops-alpha.txt"},
+    {"key": "v", "mods": ["command"]},
+    {"assertSelectedName": {"id": "fileTable", "equals": "mxops-alpha - Copy.txt"}},
+    {"assertRowCount": {"id": "fileTable", "equals": 5}},
+    {"clickRow": {"id": "fileTable", "title": "mxops-beta.txt"}},
+    {"key": "x", "mods": ["command"]},
+    {"assertRow": {"id": "fileTable", "title": "mxops-beta.txt", "help": "Cut"}},
+    {"screenshot": "cut"},
+    {"key": "escape"},
+    {"key": "x", "mods": ["command"]},
+    {"clickRow": {"id": "fileTable", "title": "mxops-folder"}},
+    {"key": "v", "mods": ["command"]},
+    {"assertRowCount": {"id": "fileTable", "equals": 4}},
+    {"assertNoRow": {"id": "fileTable", "title": "mxops-beta.txt"}},
+    {"shell": "cd \"$BUILD/opsfixtures\" && test \"$(cat mxops-folder/mxops-beta.txt)\" = beta && test ! -e mxops-beta.txt"},
+    {"key": "z", "mods": ["command"]},
+    {"assertRow": {"id": "fileTable", "title": "mxops-beta.txt"}},
+    {"clickRow": {"id": "fileTable", "title": "mxops-gamma.txt"}},
+    {"key": "c", "mods": ["command"]},
+    {"clickRow": {"id": "fileTable", "title": "mxops-folder"}},
+    {"key": "v", "mods": ["command", "option"]},
+    {"assertNoRow": {"id": "fileTable", "title": "mxops-gamma.txt"}},
+    {"shell": "cd \"$BUILD/opsfixtures\" && test \"$(cat mxops-folder/mxops-gamma.txt)\" = gamma && test ! -e mxops-gamma.txt"}
+  ]
+}

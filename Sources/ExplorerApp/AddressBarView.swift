@@ -6,6 +6,15 @@ final class AddressBarView: NSView, NSTextFieldDelegate {
     var onNavigate: ((URL) -> Void)?
     /// A file's path was entered.
     var onRevealFile: ((URL) -> Void)?
+    /// Files have been dropped on a breadcrumb.
+    var onDrop: ((FileDrop.Plan) -> Void)?
+    private let spring = SpringLoader()
+    /// The drag that has sprung a segment open. The bar is laid out again after that, so what is
+    /// under a resting pointer is no longer what was aimed at: for the rest of that drag the
+    /// segments neither open nor take the drop.
+    private var sprungDrag: Int?
+    var onOpenTerminal: ((URL) -> Void)?
+    var onCopyPath: ((URL) -> Void)?
     /// Edit mode ended and focus should go back to the folder's contents.
     var onFocusContent: (() -> Void)?
     /// Whether the subfolder menus include hidden folders.
@@ -178,6 +187,8 @@ final class AddressBarView: NSView, NSTextFieldDelegate {
     // MARK: - Breadcrumbs
 
     private func rebuild(_ segments: [PathSegment]) {
+        // A timer armed for a button that is being removed must not fire.
+        spring.cancel()
         self.segments = segments
         for crumb in crumbs {
             crumb.name.removeFromSuperview()
@@ -186,6 +197,8 @@ final class AddressBarView: NSView, NSTextFieldDelegate {
         crumbs = segments.enumerated().map { index, segment in
             let name = BreadcrumbSegmentButton(title: segment.title, identifier: "breadcrumbSegment-\(index)")
             name.action = #selector(openSegment)
+            name.menu = segmentMenu(segment.url)
+            takeDrops(name, into: segment.url)
             let chevron = BreadcrumbSegmentButton(
                 symbol: "chevron.right", label: "Folders in \(segment.title)",
                 identifier: "breadcrumbChevron-\(index)"
@@ -249,6 +262,36 @@ final class AddressBarView: NSView, NSTextFieldDelegate {
         (isEditing ? NSColor.controlAccentColor : .separatorColor).setStroke()
         outline.lineWidth = isEditing ? 2 : 1
         outline.stroke()
+    }
+
+    private func takeDrops(_ button: BreadcrumbSegmentButton, into folder: URL) {
+        button.registerForDraggedTypes([.fileURL])
+        button.dragOver = { [weak self] info in
+            guard let self else { return [] }
+            let drag = info.draggingSequenceNumber
+            guard drag != sprungDrag else { return [] }
+            spring.hover(folder, dragging: info) { [weak self] in
+                self?.sprungDrag = drag
+                self?.onNavigate?($0)
+            }
+            return FileDrop.plan(info, into: folder)?.drag ?? []
+        }
+        button.dragLeft = { [spring] in spring.cancel() }
+        button.dropped = { [weak self] info in
+            guard let self else { return false }
+            spring.cancel()
+            guard info.draggingSequenceNumber != sprungDrag,
+                  let plan = FileDrop.plan(info, into: folder) else { return false }
+            onDrop?(plan)
+            return true
+        }
+    }
+
+    private func segmentMenu(_ url: URL) -> NSMenu {
+        let menu = NSMenu()
+        menu.addItem(ActionMenuItem("Open Terminal Here") { [weak self] in self?.onOpenTerminal?(url) })
+        menu.addItem(ActionMenuItem("Copy Path") { [weak self] in self?.onCopyPath?(url) })
+        return menu
     }
 
     @objc private func openSegment(_ button: NSButton) {

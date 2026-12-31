@@ -78,6 +78,12 @@ public actor UndoJournal {
         defer { isBusy = false }
         let before = pushes
         let result = await finish(await queue.revert(group.record), started)
+        // A copy made in an item's place is that item as far as older groups are concerned.
+        if !result.rebuilt.isEmpty {
+            undoable = undoable.map {
+                Group(redo: $0.redo, record: $0.record.forgettingIdentities(under: result.rebuilt))
+            }
+        }
         // Undoing renames skips what it cannot revert; only what it did is then to be redone.
         let redo = result.errors.isEmpty ? group.redo : result.redo
         if let redo, group.redo != nil, !result.cancelled, pushes == before {

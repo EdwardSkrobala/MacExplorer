@@ -9,6 +9,10 @@ private typealias FS = FileSystem
 /// name and renamed into place, so no partial item appears under a real name.
 final class FileOperationEngine {
     private enum Mode { case copy, move }
+    /// Something turned up at a free target before the item could be put there.
+    private struct Collision: Error {}
+    /// A rename found that it cannot reach the target's volume.
+    private struct CrossesVolumes: Error {}
 
     private let flag: CancelFlag
     private let progress: AsyncStream<OperationProgress>.Continuation
@@ -19,7 +23,9 @@ final class FileOperationEngine {
     /// Looked up when something is first to be removed, then kept for the operation.
     private lazy var protection = FS.Protection(home: hooks.home ?? NSHomeDirectory(), user: hooks.user ?? getuid())
 
-    private var steps: [UndoStep] = []
+    private var steps: [RecordedStep] = []
+    /// Where a revert has made new items.
+    private var rebuilt: [String] = []
     private var created: [URL] = []
     private var errors: [OperationError] = []
     private var stickyChoice: ConflictChoice?
@@ -85,8 +91,8 @@ final class FileOperationEngine {
 
     private func result(title: String, cancelled: Bool, redo: FileOperation? = nil) -> OperationResult {
         OperationResult(
-            created: created, undo: steps.isEmpty ? nil : UndoRecord(title: title, steps: steps),
-            errors: errors, cancelled: cancelled, redo: redo
+            created: created, undo: steps.isEmpty ? nil : UndoRecord(title: title, recorded: steps),
+            errors: errors, cancelled: cancelled, redo: redo, rebuilt: rebuilt
         )
     }
 
@@ -128,6 +134,7 @@ final class FileOperationEngine {
         var redo: FileOperation?
         do {
             for step in record.steps { try count(step) }
+            let recorded = Array(zip(record.steps, record.identities))
             // Renames made together are reverted together, as their names may depend on each other.
             let renames = record.steps.compactMap { step -> (String, String)? in
                 guard case let .renameBack(from, to) = step else { return nil }
@@ -135,7 +142,11 @@ final class FileOperationEngine {
             }
             let together = !renames.isEmpty && renames.count == record.steps.count
             if together {
-                let present = revertible(renames)
+                var identities: [String: FileIdentity] = [:]
+                for case let (.renameBack(from, _), identity?) in recorded {
+                    identities[FS.path(from)] = identity
+                }
+                let present = revertible(renames, identities: identities)
                 skipped = errors.count
                 doneItems += renames.count - present.count
                 let mark = steps.count
@@ -149,9 +160,9 @@ final class FileOperationEngine {
                     })
                 }
             }
-            for step in record.steps.reversed() where !together {
+            for (step, identity) in recorded.reversed() where !together {
                 try checkCancelled()
-                try await revert(step)
+                try await revert(step, of: identity)
                 if !errors.isEmpty { break }
             }
         } catch {
@@ -174,15 +185,25 @@ final class FileOperationEngine {
 
     /// The renames of a record that can still be undone. The others are reported: the item is
     /// gone, or something else has its old name, which may be an item that itself has to stay.
-    private func revertible(_ renames: [(path: String, name: String)]) -> [(path: String, name: String)] {
+    private func revertible(
+        _ renames: [(path: String, name: String)], identities: [String: FileIdentity]
+    ) -> [(path: String, name: String)] {
         func skip(_ path: String, _ message: String) {
             let isDirectory = FS.info(path).map(FS.isDirectory) ?? false
             errors.append(OperationError(url: FS.url(path, isDirectory: isDirectory), message: message))
         }
         var present = renames.filter { rename in
-            if FS.info(rename.path) != nil { return true }
-            skip(rename.path, "\u{201C}\(FS.name(rename.path))\u{201D} is no longer there.")
-            return false
+            guard let found = FileIdentity(at: rename.path) else {
+                skip(rename.path, "\u{201C}\(FS.name(rename.path))\u{201D} is no longer there.")
+                return false
+            }
+            // All of these are renames back, which a plain file saved anew still takes.
+            if let expected = identities[rename.path], expected != found,
+               !(expected.isRegularFile && found.isRegularFile && expected.device == found.device) {
+                skip(rename.path, Self.replacedMessage(rename.path))
+                return false
+            }
+            return true
         }
         guard let first = present.first else { return [] }
         let caseSensitive = FS.isCaseSensitive(FS.parent(first.path))
@@ -198,6 +219,10 @@ final class FileOperationEngine {
             skip(rename.path, "\u{201C}\(rename.name)\u{201D} already exists, so "
                 + "\u{201C}\(FS.name(rename.path))\u{201D} keeps its name.")
         }
+    }
+
+    private static func replacedMessage(_ path: String) -> String {
+        "\u{201C}\(FS.name(path))\u{201D} has since been replaced by another item, so it was left alone."
     }
 
     /// Adds a step to the progress totals: by bytes only if it has to copy.
@@ -217,7 +242,17 @@ final class FileOperationEngine {
         }
     }
 
-    private func revert(_ step: UndoStep) async throws {
+    private func revert(_ step: UndoStep, of identity: FileIdentity?) async throws {
+        // Never act on a different item that has taken the name. A missing one fails below.
+        if let identity, let url = step.actsOn {
+            let path = FS.path(url)
+            let same: Void? = try await attempt(path) {
+                if let found = FileIdentity(at: path), !identity.stillStands(for: step, found: found) {
+                    throw FS.Failure(Self.replacedMessage(path))
+                }
+            }
+            guard same != nil else { return }
+        }
         switch step {
         case let .moveBack(from, to), let .restoreFromTrash(from, to):
             try await putBack(from, at: to)
@@ -239,6 +274,7 @@ final class FileOperationEngine {
             _ = try await attempt(path) {
                 guard let info = FS.info(path) else {
                     try FS.makeDirectory(path)
+                    rebuilt.append(path)
                     recreated.append((path, attributes))
                     return
                 }
@@ -259,6 +295,7 @@ final class FileOperationEngine {
             }
         }
         guard free != nil else { return }
+        if FS.info(source)?.st_dev != FS.folderInfo(FS.parent(target))?.st_dev { rebuilt.append(target) }
         let stepMark = steps.count
         let createdMark = created.count
         let moved = try await place(
@@ -288,6 +325,9 @@ final class FileOperationEngine {
                 return try body()
             } catch is CancellationError {
                 throw CancellationError()
+            } catch let collision as Collision {
+                // Not a failure: the conflict question is to be asked.
+                throw collision
             } catch {
                 let failed = (error as? FS.Failure)?.path ?? path
                 let failure = OperationError(
@@ -379,8 +419,25 @@ final class FileOperationEngine {
         let destination = FS.path(folder)
         guard let destinationInfo = try await attempt(destination, { try directoryInfo(destination) }) else { return }
 
-        let paths = sources.map(FS.path)
-        for path in paths {
+        // Everything that can be refused is, before anything moves.
+        var accepted: [(url: URL, path: String, isThere: Bool)] = []
+        for url in sources {
+            let path = FS.path(url)
+            guard let isThere = try await attempt(path, { () -> Bool in
+                let info = try FS.existingInfo(path)
+                if FS.isDirectory(info), FS.contains(info, path: destination) {
+                    throw FS.Failure("A folder cannot be put inside itself.")
+                }
+                // Through a link, the folder the item is in may be the destination itself.
+                let isThere = FS.folderInfo(FS.parent(path)).map { FS.isSame($0, destinationInfo) } ?? false
+                // Moving a protected folder away file by file would empty it.
+                if mode == .move, !isThere { try refuseProtected(path, info) }
+                return isThere
+            }) else { continue }
+            accepted.append((url, path, isThere))
+        }
+
+        for (_, path, _) in accepted {
             // A move within a volume is a rename, however much is in the item.
             if mode == .move, FS.info(path)?.st_dev == destinationInfo.st_dev {
                 totalItems += 1
@@ -391,16 +448,9 @@ final class FileOperationEngine {
             }
         }
 
-        for (url, path) in zip(sources, paths) {
-            guard let parentInfo = try await attempt(path, { () -> stat? in
-                let info = try FS.existingInfo(path)
-                if FS.isDirectory(info), FS.contains(info, path: destination) {
-                    throw FS.Failure("A folder cannot be put inside itself.")
-                }
-                return FS.info(FS.parent(path))
-            }) else { continue }
+        for (url, path, isThere) in accepted {
             var name = FS.name(path)
-            if let parentInfo, FS.isSame(parentInfo, destinationInfo) {
+            if isThere {
                 if mode == .move {
                     finishItem(bytes: 0)
                     continue
@@ -439,6 +489,18 @@ final class FileOperationEngine {
     /// `records` is false inside a folder whose own undo step covers its contents.
     /// False if `source` or something in it was left behind.
     private func place(
+        _ source: String, into folder: String, as name: String, mode: Mode, records: Bool
+    ) async throws -> Bool {
+        while true {
+            do {
+                return try await placeOnce(source, into: folder, as: name, mode: mode, records: records)
+            } catch is Collision {
+                // Look again at what is there now, and ask about it.
+            }
+        }
+    }
+
+    private func placeOnce(
         _ source: String, into folder: String, as name: String, mode: Mode, records: Bool
     ) async throws -> Bool {
         try checkCancelled()
@@ -513,19 +575,21 @@ final class FileOperationEngine {
         // Checked first, so that nothing is trashed for a rename that cannot happen.
         if info.st_flags & FS.lockFlags != 0 { throw FS.Failure.posix(EPERM) }
         let isDirectory = FS.isDirectory(info)
-        var crossesVolumes = false
-        try committing(to: target, replacing: replacing) {
-            let code = FS.renameExclusively(source, to: target)
-            if code == EXDEV {
-                crossesVolumes = true
-            } else if code != 0 {
-                throw FS.Failure.posix(code)
+        do {
+            try committing(to: target, replacing: replacing) {
+                hooks.willCommit?(target)
+                let code = hooks.renameIntoPlace?(source, target) ?? FS.renameExclusively(source, to: target)
+                // Thrown, so that what was to be replaced is put back before copying starts.
+                if code == EXDEV { throw CrossesVolumes() }
+                if code == EEXIST { throw Collision() }
+                if code != 0 { throw FS.Failure.posix(code) }
             }
+        } catch is CrossesVolumes {
+            return false
         }
-        if crossesVolumes { return false }
         let url = FS.url(target, isDirectory: isDirectory)
         if records {
-            steps.append(.moveBack(from: url, to: FS.url(source, isDirectory: isDirectory)))
+            steps.append(RecordedStep(.moveBack(from: url, to: FS.url(source, isDirectory: isDirectory))))
             created.append(url)
         }
         return true
@@ -554,7 +618,7 @@ final class FileOperationEngine {
         let info = try FS.existingInfo(path)
         let url = FS.url(path, isDirectory: FS.isDirectory(info))
         let trashed = try renameToTrash(url, path, info)
-        steps.append(.restoreFromTrash(trashURL: trashed, original: url))
+        steps.append(RecordedStep(.restoreFromTrash(trashURL: trashed, original: url)))
         return trashed
     }
 
@@ -628,7 +692,7 @@ final class FileOperationEngine {
             try moveToTrash(folder)
         } catch let error as CocoaError where error.code == .featureUnsupported && names.isEmpty {
             try FS.removeEmptyDirectory(folder)
-            steps.append(.recreateFolder(FS.url(folder, isDirectory: true), attributes))
+            steps.append(RecordedStep(.recreateFolder(FS.url(folder, isDirectory: true), attributes)))
         }
     }
 
@@ -636,7 +700,7 @@ final class FileOperationEngine {
     /// what is in it would empty that volume.
     private func childrenOnOneVolume(_ folder: String) throws -> [String] {
         let info = try FS.existingInfo(folder)
-        if let parent = FS.info(FS.parent(folder)), parent.st_dev != info.st_dev {
+        if let parent = FS.folderInfo(FS.parent(folder)), parent.st_dev != info.st_dev {
             throw FS.Failure("This folder is a mounted volume.")
         }
         return try FS.children(folder)
@@ -652,14 +716,20 @@ final class FileOperationEngine {
         let made: Void? = try await attempt(source) {
             // Moving out of a mounted volume's root would empty the volume.
             names = mode == .move ? try childrenOnOneVolume(source) : try FS.children(source)
-            try committing(to: target, replacing: replacing) { try FS.makeDirectory(target) }
+            try committing(to: target, replacing: replacing) {
+                hooks.willCommit?(target)
+                if mkdir(target, 0o777) != 0 {
+                    if errno == EEXIST { throw Collision() }
+                    throw FS.Failure.posix()
+                }
+            }
         }
         guard made != nil else { return false }
 
         let url = FS.url(target, isDirectory: true)
         let folderStep = steps.count
         if records {
-            steps.append(.trashCreated(url))
+            steps.append(RecordedStep(.trashCreated(url)))
             created.append(url)
         }
         let replaced = folderStep > mark
@@ -677,7 +747,7 @@ final class FileOperationEngine {
                 if records {
                     // Moved whole: one step stands for it, after any that trashed what it replaced.
                     steps.removeSubrange(folderStep...)
-                    steps.append(.moveBack(from: FS.url(target, isDirectory: true), to: url))
+                    steps.append(RecordedStep(.moveBack(from: FS.url(target, isDirectory: true), to: url)))
                 }
             }
             return complete
@@ -686,7 +756,7 @@ final class FileOperationEngine {
             if mode == .copy, records, trashPartialCopy(target) {
                 steps.removeSubrange(folderStep...)
                 created.removeAll { $0 == url }
-                if replaced, case let .restoreFromTrash(trashURL, _) = steps.last,
+                if replaced, case let .restoreFromTrash(trashURL, _) = steps.last?.step,
                    FS.renameExclusively(FS.path(trashURL), to: target) == 0 {
                     steps.removeLast()
                 }
@@ -756,7 +826,10 @@ final class FileOperationEngine {
             }
 
             let mark = steps.count
-            try committing(to: target, replacing: replacing) { try commit(staged, to: target) }
+            try committing(to: target, replacing: replacing) {
+                hooks.willCommit?(target)
+                try commit(staged, to: target, asksAgain: true)
+            }
             if mode == .move {
                 do {
                     if isDirectory {
@@ -768,7 +841,7 @@ final class FileOperationEngine {
                 } catch where !isDirectory && FS.info(source) != nil {
                     // The source is whole, so the copy is taken back.
                     FS.discard(target)
-                    if steps.count > mark, case let .restoreFromTrash(trashURL, _) = steps[steps.count - 1],
+                    if steps.count > mark, case let .restoreFromTrash(trashURL, _) = steps[steps.count - 1].step,
                        FS.renameExclusively(FS.path(trashURL), to: target) == 0 {
                         steps.removeLast()
                     }
@@ -784,9 +857,9 @@ final class FileOperationEngine {
             if records {
                 // A copy left next to a partly removed source gets no step: it must not be trashed.
                 if mode == .copy {
-                    steps.append(.trashCreated(url))
+                    steps.append(RecordedStep(.trashCreated(url)))
                 } else if leftBehind == nil {
-                    steps.append(.moveBack(from: url, to: FS.url(source, isDirectory: isDirectory)))
+                    steps.append(RecordedStep(.moveBack(from: url, to: FS.url(source, isDirectory: isDirectory))))
                 }
                 created.append(url)
             }
@@ -804,11 +877,12 @@ final class FileOperationEngine {
     }
 
     /// Renames a finished copy to its real name.
-    private func commit(_ staged: String, to target: String) throws {
+    private func commit(_ staged: String, to target: String, asksAgain: Bool = false) throws {
         let flags = try FS.existingInfo(staged).st_flags
         // A locked item cannot be renamed, so the lock goes on afterwards.
         if flags & FS.lockFlags != 0 { lchflags(staged, flags & ~FS.lockFlags) }
         let code = FS.renameExclusively(staged, to: target)
+        if code == EEXIST, asksAgain { throw Collision() }
         guard code == 0 else { throw FS.Failure.posix(code) }
         if flags & FS.lockFlags != 0 { lchflags(target, flags) }
     }
@@ -941,7 +1015,7 @@ final class FileOperationEngine {
     private func removeTree(_ path: String, listedIn copy: String) throws {
         let info = try FS.existingInfo(path)
         guard FS.isDirectory(info) else { return try FS.unlinkItem(path) }
-        if let parent = FS.info(FS.parent(path)), parent.st_dev != info.st_dev {
+        if let parent = FS.folderInfo(FS.parent(path)), parent.st_dev != info.st_dev {
             throw FS.Failure("This folder is a mounted volume.")
         }
         for name in try FS.children(copy) where FS.info(FS.join(path, name)) != nil {
@@ -1043,7 +1117,7 @@ final class FileOperationEngine {
 
     private func record(_ url: URL) {
         created.append(url)
-        steps.append(.trashCreated(url))
+        steps.append(RecordedStep(.trashCreated(url)))
     }
 
     private func validate(_ name: String) throws {
@@ -1077,7 +1151,7 @@ final class FileOperationEngine {
         }
         let url = FS.url(target, isDirectory: FS.isDirectory(info))
         created.append(url)
-        steps.append(.renameBack(from: url, to: FS.url(source, isDirectory: FS.isDirectory(info))))
+        steps.append(RecordedStep(.renameBack(from: url, to: FS.url(source, isDirectory: FS.isDirectory(info)))))
     }
 
     /// Renames all the items or none. `batchRename` counts its own progress unless it is the
@@ -1166,7 +1240,7 @@ final class FileOperationEngine {
         func record(_ item: Int) {
             let url = FS.url(current[item], isDirectory: isDirectory[item])
             created.append(url)
-            steps.append(.renameBack(from: url, to: FS.url(changes[item].path, isDirectory: isDirectory[item])))
+            steps.append(RecordedStep(.renameBack(from: url, to: FS.url(changes[item].path, isDirectory: isDirectory[item]))))
         }
 
         do {

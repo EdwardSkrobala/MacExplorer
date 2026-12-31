@@ -16,6 +16,8 @@ import ExplorerCore
     private let queue: FileOperationQueue
     private let panel = ProgressPanelController()
     private let journal = UndoJournal()
+    /// One for the app, like the pasteboard it looks after.
+    let clipboard: PasteboardController
     /// What the Edit menu names; nil while there is nothing to do or an operation is running.
     private(set) var undoTitle: String?
     private(set) var redoTitle: String?
@@ -27,7 +29,11 @@ import ExplorerCore
         didSet { onBusyChange?(!runs.isEmpty) }
     }
 
-    init(playsSounds: Bool, queue: FileOperationQueue = FileOperationQueue()) {
+    init(
+        playsSounds: Bool, queue: FileOperationQueue = FileOperationQueue(),
+        clipboard: PasteboardController = PasteboardController()
+    ) {
+        self.clipboard = clipboard
         self.playsSounds = playsSounds
         self.queue = queue
     }
@@ -98,6 +104,63 @@ import ExplorerCore
         Task {
             let result = await perform(.duplicate(urls), in: target)
             target.table.selectWhenListed(result.created, ticket: ticket)
+        }
+    }
+
+    // MARK: - Clipboard
+
+    func copy(_ target: OperationsTarget) {
+        let urls = target.table.selectedItems.map(\.url)
+        guard target.table.isListingCurrent, !urls.isEmpty else { return }
+        clipboard.copy(urls)
+    }
+
+    /// Cut items are moved by the next paste, so they have to be the user's own choice.
+    func cut(_ target: OperationsTarget) {
+        let urls = target.table.selectedItems.map(\.url)
+        guard target.table.isListingCurrent, !urls.isEmpty, mayRemoveSelection(target) else { return }
+        clipboard.cut(urls)
+    }
+
+    /// Pastes into `folder`, or else where `PasteboardController.destination` says. What was cut is
+    /// moved, as is anything with `move`; the rest is copied.
+    func paste(_ target: OperationsTarget, into folder: URL? = nil, move: Bool = false) {
+        guard target.table.isListingCurrent else { return }
+        // The files are read first: should another app write in between, they are not the cut ones.
+        let urls = clipboard.fileURLs
+        let isMove = move || (clipboard.isCutPending && clipboard.cutMatches(urls))
+        guard !urls.isEmpty else { return }
+        let current = target.state.history.current
+        let destination = folder ?? PasteboardController.destination(
+            selected: target.table.selectedItems, isUsers: target.table.isSelectionUsers,
+            current: current, sources: urls, isMove: isMove
+        )
+        if isMove {
+            // Cut and pasted where it was: nothing moves, and nothing is cut any more.
+            let home = destination.lexicalPath
+            if urls.allSatisfy({ $0.deletingLastPathComponent().lexicalPath == home }) { return clipboard.endCut() }
+            // At once, so that a second paste does not chase files that are on their way.
+            clipboard.clear()
+        }
+        let ticket = target.table.selectionTicket
+        Task {
+            let result = await perform(isMove ? .move(urls, to: destination) : .copy(urls, to: destination), in: target)
+            if destination.lexicalPath == target.state.history.current.lexicalPath {
+                target.table.selectWhenListed(result.created, ticket: ticket)
+            }
+        }
+    }
+
+    func drop(_ plan: FileDrop.Plan, _ target: OperationsTarget) {
+        let ticket = target.table.selectionTicket
+        Task {
+            let result = await perform(
+                plan.operation == .move ? .move(plan.sources, to: plan.folder) : .copy(plan.sources, to: plan.folder),
+                in: target
+            )
+            if plan.folder.lexicalPath == target.state.history.current.lexicalPath {
+                target.table.selectWhenListed(result.created, ticket: ticket)
+            }
         }
     }
 

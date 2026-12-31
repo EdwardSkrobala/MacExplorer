@@ -1,0 +1,14 @@
+{
+  "name": "terminal-here",
+  "env": {"EXPLORER_TERMINAL_RECORD": "$BUILD/opsfixtures/.terminal-request"},
+  "open": "$BUILD/opsfixtures",
+  "steps": [
+    {"assertRowCount": {"id": "fileTable", "equals": 4}},
+    {"menuBar": ["File", "Open Terminal Here"]},
+    {"shell": "sleep 0.5; test \"$(cat \"$BUILD/opsfixtures/.terminal-request\")\" = \"$(printf 'com.apple.Terminal\\t%s' \"$BUILD/opsfixtures\")\""},
+    {"contextMenu": {"id": "fileTable", "row": "mxops-folder", "item": ["Open in Terminal"]}},
+    {"shell": "sleep 0.5; test \"$(cat \"$BUILD/opsfixtures/.terminal-request\")\" = \"$(printf 'com.apple.Terminal\\t%s' \"$BUILD/opsfixtures/mxops-folder\")\""},
+    {"contextMenu": {"id": "fileTable", "row": "mxops-alpha.txt", "item": ["Open Terminal Here"]}},
+    {"shell": "sleep 0.5; test \"$(cat \"$BUILD/opsfixtures/.terminal-request\")\" = \"$(printf 'com.apple.Terminal\\t%s' \"$BUILD/opsfixtures\")\""}
+  ]
+}

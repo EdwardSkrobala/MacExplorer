@@ -1,0 +1,13 @@
+{
+  "name": "drag-from-finder",
+  "setup": ["mkdir -p \"$BUILD/opsfixtures/from-finder\" && echo delta > \"$BUILD/opsfixtures/from-finder/mxops-delta.txt\""],
+  "open": "$BUILD/opsfixtures",
+  "steps": [
+    {"assertRowCount": {"id": "fileTable", "equals": 5}},
+    {"finder": {"do": "open", "path": "$BUILD/opsfixtures/from-finder"}},
+    {"finder": {"do": "dragIn", "path": "$BUILD/opsfixtures/from-finder", "names": ["mxops-delta.txt"], "target": {"id": "fileTable"}}},
+    {"assertRow": {"id": "fileTable", "title": "mxops-delta.txt"}},
+    {"shell": "cd \"$BUILD/opsfixtures\" && test \"$(cat mxops-delta.txt)\" = delta && test ! -e from-finder/mxops-delta.txt"},
+    {"finder": {"do": "close", "path": "$BUILD/opsfixtures"}}
+  ]
+}
