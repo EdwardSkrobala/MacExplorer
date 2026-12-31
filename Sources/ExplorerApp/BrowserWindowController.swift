@@ -1,5 +1,6 @@
 import AppKit
 import ExplorerCore
+import QuickLookUI
 
 /// Knows whether it has been closed, which a window out of sight does not tell by itself.
 final class BrowserWindow: NSWindow {
@@ -11,9 +12,22 @@ final class BrowserWindow: NSWindow {
     }
 }
 
+/// A file as Quick Look sees it: the URL to preview, and the display name as its title.
+private final class QuickLookItem: NSObject, QLPreviewItem {
+    let previewItemURL: URL
+    let previewItemTitle: String?
+
+    init(_ item: FileItem) {
+        previewItemURL = item.url
+        previewItemTitle = item.name
+        super.init()
+    }
+}
+
 /// The window shell: tab strip, nav row, content (sidebar beside file table) and status bar,
 /// top to bottom.
-final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMenuItemValidation {
+final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMenuItemValidation,
+    @preconcurrency QLPreviewPanelDataSource, @preconcurrency QLPreviewPanelDelegate {
     private let tabStrip = TabStripView()
     private let content = NSBox()
     private let addressBar = AddressBarView()
@@ -42,6 +56,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
     private var templates: TemplatesMenu? { manager.templates }
     private var terminal: TerminalLauncher { manager.terminal }
     private var isShowingAlert = false
+    /// The Quick Look preview, shown over the active pane's selection by Space.
+    private lazy var previewPanel = QLPreviewPanel.shared()
+    /// The item being previewed, kept so the panel can follow the selection while it is open.
+    private var previewItem: QuickLookItem?
     init(manager: WindowManager, tabs: TabModel, contents: [TabContent]) {
         self.manager = manager
         model = tabs
@@ -185,6 +203,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
             guard let self, let content, let pane, isActive(content, pane) else { return }
             sizer.show($0, isUsers: pane.table.isSelectionUsers)
             manager.scheduleSave()
+            self.refreshQuickLook()
         }
         table.onFocus = { [weak self, weak content, weak pane] in
             guard let self, let content, let pane, content === shown else { return }
@@ -584,6 +603,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
             .openInNewWindow: { [weak self] in
                 if let folder = self?.fileTable.selectedFolder { self?.manager.newWindow(at: folder) }
             },
+            .quickLook: { [weak self] in self?.toggleQuickLook() },
         ]
         let numbered: [Command] = [
             .goToTab1, .goToTab2, .goToTab3, .goToTab4, .goToTab5, .goToTab6, .goToTab7, .goToTab8, .goToLastTab,
@@ -649,6 +669,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
             shown.isSplit && canActOnSelection && shown.other?.table.isListingCurrent == true
         case .openInNewWindow:
             fileTable.isFocused && window?.attachedSheet == nil && fileTable.selectedFolder != nil
+        case .quickLook:
+            fileTable.isFocused && window?.attachedSheet == nil && fileTable.isListingCurrent
+                && fileTable.selectedItems.count == 1
         case .newTab, .closeTab, .newWindow, .nextTab, .previousTab, .reopenClosed, .goToTab1, .goToTab2,
              .goToTab3, .goToTab4, .goToTab5, .goToTab6, .goToTab7, .goToTab8, .goToLastTab:
             window?.attachedSheet == nil
@@ -686,6 +709,80 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
 
     private func compress(_ format: ArchiveFormat) {
         withTarget { operations.compress($0, format: format) }
+    }
+
+    // MARK: - Quick Look
+
+    /// Opens the preview over the single selected item, or closes it if it is already open.
+    private func toggleQuickLook() {
+        guard let panel = previewPanel else { return }
+        if panel.isVisible {
+            closeQuickLook()
+            return
+        }
+        guard let item = fileTable.selectedItems.first else { return }
+        previewItem = QuickLookItem(item)
+        panel.dataSource = self
+        panel.delegate = self
+        panel.currentPreviewItemIndex = 0
+        panel.makeKeyAndOrderFront(nil)
+    }
+
+    private func closeQuickLook() {
+        previewItem = nil
+        previewPanel?.orderOut(nil)
+    }
+
+    /// The preview follows the selection while it is open, as Finder's does.
+    private func refreshQuickLook() {
+        guard let panel = previewPanel, panel.isVisible else { return }
+        if let item = fileTable.selectedItems.first, fileTable.selectedItems.count == 1 {
+            previewItem = QuickLookItem(item)
+            panel.reloadData()
+        } else {
+            closeQuickLook()
+        }
+    }
+
+    // The panel asks the responder chain who controls it; the window controller is in that chain.
+    override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool { true }
+
+    override func beginPreviewPanelControl(_ panel: QLPreviewPanel!) {
+        panel.dataSource = self
+        panel.delegate = self
+    }
+
+    override func endPreviewPanelControl(_ panel: QLPreviewPanel!) {
+        panel.dataSource = nil
+        panel.delegate = nil
+        previewItem = nil
+    }
+
+    // MARK: QLPreviewPanelDataSource
+
+    func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int {
+        previewItem == nil ? 0 : 1
+    }
+
+    func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> QLPreviewItem! {
+        index == 0 ? previewItem : nil
+    }
+
+    // MARK: QLPreviewPanelDelegate
+
+    /// Takes over the panel so its keys reach the window's command handling, and so the arrows and
+    /// Space keep working while it is open.
+    func previewPanel(_ panel: QLPreviewPanel!, handle event: NSEvent!) -> Bool {
+        let bare = event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty
+        switch event.keyCode {
+        case 125, 126:  // up and down arrows move the selection, which moves the preview
+            if bare { fileTable.forwardSelectionKey(event); return true }
+        case 49:  // space toggles the preview closed
+            if bare { closeQuickLook(); return true }
+        default:
+            break
+        }
+        return false
     }
 
     // MARK: - Clipboard and context menus
@@ -903,6 +1000,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
     func windowWillClose(_ notification: Notification) {
         // Recorded while the tabs can still say where they are.
         manager.windowWillClose(self)
+        closeQuickLook()
         for pane in contents.values.flatMap(\.panes) {
             pane.table.stopReading()
             pane.state.suspend()

@@ -436,6 +436,12 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
         return makeContextMenu(selectedItems)
     }
 
+    /// Moves the selection as if the key had been pressed in the table: Quick Look forwards its
+    /// arrows here while its panel is key.
+    func forwardSelectionKey(_ event: NSEvent) {
+        table.keyDown(with: event)
+    }
+
     func invertSelection() {
         guard isListingCurrent else { return }
         restoring = nil

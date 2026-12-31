@@ -1,0 +1,21 @@
+{
+  "name": "quick-look",
+  "open": "$BUILD/opsfixtures",
+  "steps": [
+    {"assertRowCount": {"id": "fileTable", "equals": 4}},
+    {"clickRow": {"id": "fileTable", "title": "mxops-alpha.txt"}},
+    {"key": "space"},
+    {"sleepMs": 1200},
+    {"shell": "test \"$(osascript -e 'tell application \"System Events\" to count windows of process \"MacExplorer\"')\" -ge 2"},
+    {"screenshot": "quick-look"},
+    {"key": "down"},
+    {"sleepMs": 400},
+    {"assertSelectedName": {"id": "fileTable", "equals": "mxops-beta.txt"}},
+    {"key": "space"},
+    {"sleepMs": 800},
+    {"shell": "test \"$(osascript -e 'tell application \"System Events\" to count windows of process \"MacExplorer\"')\" -eq 1"},
+    {"assertFocused": "fileTable"},
+    {"type": "mxops-f"},
+    {"assertSelectedName": {"id": "fileTable", "equals": "mxops-folder"}}
+  ]
+}

@@ -3,10 +3,12 @@
 Read this first in every session, whichever agent you are. Update it at the end of a task or session and commit it. Newest entry at the top of "Log".
 
 ## Now
-
-- **Released:** v0.6.0 (M1–M5a: browsing, file operations, Finder clipboard/drag & drop, context menu, views/badges/tags/keep awake, tabs and windows). `main` = latest release. 
-- **In progress: M5b** on branch `m5b-panes-info-search`, plan `docs/superpowers/plans/2026-12-31-m5b-panes-info-search.md`. **Task 1 (dual pane) done** (88f2a5f). **Next: Task 2 (Quick Look).** One task per session; tick the plan's checkboxes as you go. Tasks 6–7 (admin elevation) are security-sensitive: prefer Claude for them or for their review.
-- **Then M6:** Settings (every key binding, options, terminal picker, tab colour rules UI), customizable toolbar, split/join, default folder viewer.
+- Branch `m5b-panes-info-search`. Task 1 (dual pane) done. **Task 2 (Quick Look) is code-complete but NOT verified.**
+- Task 2 state: Space → `.quickLook` command (KeyBindings, appended), `toggleQuickLook()` + QLPreviewPanel data source/delegate in `BrowserWindowController.swift` (responder-chain control via `acceptsPreviewPanelControl`), arrows forwarded through `FileTableViewController.forwardSelectionKey(_:)`. `make test` passes (373+6).
+- **Open problem:** `make ui-check SCENARIO=91-quick-look` fails at step 5: System Events still counts 1 window after Space. Unknown whether (a) the panel never opens (check `isAvailable(.quickLook)` in `validate`/`CommandDispatcher`: `fileTable.isFocused`, `isListingCurrent`, `selectedItems.count == 1`), or (b) it opens but System Events doesn't list it (then check differently, e.g. `screenshotScreen` + look, or add an accessibility id to the panel).
+- Debug in this order: 1) add a temporary `NSLog` in `toggleQuickLook()`, run the scenario, read `log show --last 2m --predicate 'process == "MacExplorer"'`; 2) fix; 3) remove the log; 4) `make test`, full `make ui-check`, `make bench`; 5) tick Task 2 in the plan, commit, update this file.
+- Then Task 3 (Get Info core: FileHasher, ExtendedAttributes, PermissionInfo). It is pure ExplorerCore logic with unit tests only — the best fit for a local model. Do it in this order, one commit each: FileHasher (test vector SHA-256("abc") from the plan) → ExtendedAttributes read/list → PermissionInfo → setXattr/removeXattr FileOperation + undo.
+- Tasks 6–7 (admin password) are security-sensitive: use Claude for them or for their review.
 
 ## Open issues carried forward
 

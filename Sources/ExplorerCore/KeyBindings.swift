@@ -10,6 +10,7 @@ public enum Command: String, Sendable, Codable, CaseIterable, CodingKeyRepresent
     case goToTab1, goToTab2, goToTab3, goToTab4, goToTab5, goToTab6, goToTab7, goToTab8, goToLastTab
     case reopenClosed, openInNewWindow
     case switchPane, copyToOtherPane, moveToOtherPane
+    case quickLook
     // later milestones append cases; never reorder/rename (persisted)
 }
 
@@ -96,6 +97,7 @@ public struct KeyBindings: Sendable, Codable, Equatable {
         .newTextDocument: [], .compress: [], .extract: [], .mergeInto: [],
         .openTerminal: [], .keepAwake: [], .copyToOtherPane: [], .moveToOtherPane: [],
         .switchPane: [KeyChord(key: "f6")],
+        .quickLook: [KeyChord(key: "space")],
     ])
 
     private init(chords: [Command: [KeyChord]]) {
