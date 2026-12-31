@@ -24,7 +24,8 @@ private let specDefaults: [(KeyChord, Command)] = [
     (chord("t", .command), .newTab), (chord("w", .command), .closeTab), (chord("n", .command), .newWindow),
     (chord("tab", .control), .nextTab), (chord("tab", [.control, .shift]), .previousTab),
     (chord("9", .command), .goToLastTab), (chord("t", [.command, .shift]), .reopenClosed),
-    (chord("return", .option), .openInNewWindow),
+    (chord("return", .option), .openInNewWindow), (chord("f6"), .switchPane),
+    (chord("space"), .quickLook),
     (chord("1", .command), .goToTab1),
     (chord("2", .command), .goToTab2),
     (chord("3", .command), .goToTab3),
@@ -54,8 +55,10 @@ private let specDefaults: [(KeyChord, Command)] = [
             .compress, .extract, .mergeInto, .copy, .cut, .paste, .pasteMove, .invertSelection, .openTerminal,
             .keepAwake, .newTab, .closeTab, .newWindow, .nextTab, .previousTab, .goToTab1, .goToTab2, .goToTab3,
             .goToTab4, .goToTab5, .goToTab6, .goToTab7, .goToTab8, .goToLastTab, .reopenClosed, .openInNewWindow,
+            .switchPane, .copyToOtherPane, .moveToOtherPane, .quickLook,
         ])
         #expect(KeyBindings.defaults.chords(for: .newTextDocument) == [])
+        #expect(KeyBindings.defaults.chords(for: .quickLook) == [chord("space")])
     }
 
     @Test func savedBindingsWithoutNewCommandsGetDefaults() throws {

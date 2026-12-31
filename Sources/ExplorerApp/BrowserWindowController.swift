@@ -1,5 +1,6 @@
 import AppKit
 import ExplorerCore
+import QuickLookUI
 
 /// Knows whether it has been closed, which a window out of sight does not tell by itself.
 final class BrowserWindow: NSWindow {
@@ -11,9 +12,22 @@ final class BrowserWindow: NSWindow {
     }
 }
 
+/// A file as Quick Look sees it: the URL to preview, and the display name as its title.
+private final class QuickLookItem: NSObject, QLPreviewItem {
+    let previewItemURL: URL
+    let previewItemTitle: String?
+
+    init(_ item: FileItem) {
+        previewItemURL = item.url
+        previewItemTitle = item.name
+        super.init()
+    }
+}
+
 /// The window shell: tab strip, nav row, content (sidebar beside file table) and status bar,
 /// top to bottom.
-final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMenuItemValidation {
+final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMenuItemValidation,
+    @preconcurrency QLPreviewPanelDataSource, @preconcurrency QLPreviewPanelDelegate {
     private let tabStrip = TabStripView()
     private let content = NSBox()
     private let addressBar = AddressBarView()
@@ -25,8 +39,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
     private var contents: [UUID: TabContent] = [:]
     /// The selected tab's, set before anything asks for it.
     private var shown: TabContent!
+    /// The active pane's, as is everything that commands act on.
     private var state: BrowserState { shown.state }
     private var fileTable: FileTableViewController { shown.table }
+    private var activeAddressBar: AddressBarView { shown.isSplit ? shown.active.addressBar : addressBar }
+    private var mouseMonitor: Any?
     private let tableHolder = NSView()
     private let sidebar: SidebarViewController
     private let split: SidebarSplit
@@ -39,6 +56,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
     private var templates: TemplatesMenu? { manager.templates }
     private var terminal: TerminalLauncher { manager.terminal }
     private var isShowingAlert = false
+    /// The item being previewed, kept so the panel can follow the selection while it is open.
+    private var previewItem: QuickLookItem?
     init(manager: WindowManager, tabs: TabModel, contents: [TabContent]) {
         self.manager = manager
         model = tabs
@@ -92,21 +111,20 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         let previous = shown
         if let previous {
             window.makeFirstResponder(nil)
-            previous.table.leaveScreen()
-            previous.state.suspend()
-            previous.table.view.removeFromSuperview()
+            previous.panes.forEach {
+                $0.table.leaveScreen()
+                $0.state.suspend()
+            }
+            previous.view.removeFromSuperview()
         }
         shown = content
-        let view = content.table.view
+        let view = content.view
         view.frame = tableHolder.bounds
         view.autoresizingMask = [.width, .height]
         tableHolder.addSubview(view)
-        if let previous, previous.state !== content.state {
-            // App-wide settings, which each tab keeps a copy of.
-            content.state.suspend()
-            content.state.defaultSort = previous.state.defaultSort
-            content.state.showHidden = previous.state.showHidden
-            content.table.adoptViewOptions(from: previous.table)
+        if let previous {
+            // App-wide settings, which each pane keeps a copy of.
+            content.panes.forEach { adoptSettings(of: previous.active, to: $0) }
         }
         if let bench {
             bench.navigate = { [weak state = content.state] in state?.navigate(to: $0) }
@@ -114,33 +132,62 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
                 if let window { bench.listed(detailed: detailed, in: window) }
             }
         }
-        if content.isStarted {
-            content.state.activate()
-            content.table.update()
-            content.table.redrawCut()
-        } else {
-            content.state.activate(reloading: false)
-            content.start()
-        }
-        bookmarkLocation(of: content)
+        content.panes.forEach(show)
+        showPanes()
         showLocation()
         showItemCount()
         sizer.forget()
         sizer.show(content.table.selectedItems, isUsers: content.table.isSelectionUsers)
         content.table.focus()
+        syncQuickLook()
         manager.scheduleSave()
     }
 
-    /// Everything a tab's model and list tell or ask the window.
+    /// Lists and watches a pane that is coming into sight.
+    private func show(_ pane: Pane) {
+        if pane.isStarted {
+            pane.state.activate()
+            pane.table.update()
+            pane.table.redrawCut()
+        } else {
+            pane.state.activate(reloading: false)
+            pane.start()
+        }
+        pane.addressBar.show(pane.state.history.current)
+        bookmarkLocation(of: pane)
+    }
+
+    private func adoptSettings(of other: Pane, to pane: Pane) {
+        guard other !== pane else { return }
+        // Suspended, so that nothing is listed before it is shown.
+        let wasSuspended = pane.state.isSuspended
+        pane.state.suspend()
+        pane.state.defaultSort = other.state.defaultSort
+        pane.state.showHidden = other.state.showHidden
+        pane.table.adoptViewOptions(from: other.table)
+        // One not yet started stays so until `show`, which lists it from where it was.
+        if !wasSuspended && pane.isStarted { pane.state.activate() }
+    }
+
+    /// Everything a tab's panes tell or ask the window.
     private func wire(_ content: TabContent) {
-        let state = content.state
-        let table = content.table
-        state.onChange = { [weak self, weak content] in
-            guard let self, let content else { return }
-            bookmarkLocation(of: content)
+        content.panes.forEach { wire($0, of: content) }
+        content.onRatioChange = { [weak self] in self?.manager.scheduleSave() }
+    }
+
+    private func wire(_ pane: Pane, of content: TabContent) {
+        let state = pane.state
+        let table = pane.table
+        let isActive: (TabContent, Pane) -> Bool = { [weak self] content, pane in
+            content === self?.shown && pane === content.active
+        }
+        state.onChange = { [weak self, weak content, weak pane] in
+            guard let self, let content, let pane else { return }
+            bookmarkLocation(of: pane)
             manager.scheduleSave()
-            if content.table.isViewLoaded { content.table.update() }
-            if content === shown {
+            if pane.table.isViewLoaded { pane.table.update() }
+            pane.addressBar.show(pane.state.history.current)
+            if isActive(content, pane) {
                 showLocation()
                 showItemCount()
             } else {
@@ -151,15 +198,22 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         state.onBrokenLink = { [weak self] in self?.showBrokenLinkAlert() }
         state.onOpenFailed = { [weak self] in self?.showOpenFailedAlert($0) }
         table.confirmOpen = { [weak self] in self?.confirmOpening($0, proceed: $1) }
-        table.onSelectionChange = { [weak self, weak content] in
-            guard let self, let content, content === shown else { return }
-            sizer.show($0, isUsers: content.table.isSelectionUsers)
+        table.onSelectionChange = { [weak self, weak content, weak pane] in
+            guard let self, let content, let pane, isActive(content, pane) else { return }
+            sizer.show($0, isUsers: pane.table.isSelectionUsers)
             manager.scheduleSave()
+            syncQuickLook()
+        }
+        table.onFocus = { [weak self, weak content, weak pane] in
+            guard let self, let content, let pane, content === shown else { return }
+            activate(pane)
         }
         table.onScroll = { [weak self] in self?.manager.scheduleSave() }
-        table.holdsFocusElsewhere = { [weak self] in
-            guard let self else { return false }
-            return addressBar.isEditing || sidebar.keepsFocus
+        // A listing in the other pane must not take the focus, and with it the keys.
+        table.holdsFocusElsewhere = { [weak self, weak content, weak pane] in
+            guard let self, let content, let pane else { return false }
+            return pane !== content.active || addressBar.isEditing || content.active.addressBar.isEditing
+                || sidebar.keepsFocus
         }
         // What a tab asks for acts in that tab.
         let act: (@escaping (OperationsTarget) -> Void) -> Void = { [weak self, weak state, weak table] work in
@@ -178,6 +232,14 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         table.onEscape = { [weak clipboard] in clipboard?.endCut() }
         table.onCommand = { [weak self] in self?.run($0) }
         table.canRun = { [weak self] in self?.isAvailable($0) ?? false }
+        let bar = pane.addressBar
+        bar.onNavigate = { [weak state] in state?.navigate(to: $0) }
+        bar.onRevealFile = { [weak state] in state?.reveal($0) }
+        bar.onFocusContent = { [weak table] in table?.focus() }
+        bar.showsHidden = { [weak state] in state?.showHidden ?? false }
+        bar.onDrop = { plan in act { operations.drop(plan, $0) } }
+        bar.onOpenTerminal = { [weak self] in self?.openTerminal($0) }
+        bar.onCopyPath = { [weak self] in self?.copyPaths([$0], quoted: true) }
         table.makeContextMenu = { [weak self] items in
             guard let self else { return nil }
             let builder = contextMenuBuilder
@@ -212,11 +274,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         let content = contents[id]
         if content != nil, content === shown {
             window?.makeFirstResponder(nil)
-            content?.table.leaveScreen()
+            content?.panes.forEach { $0.table.leaveScreen() }
         }
         guard let tab = model.remove(id) else { return nil }
         contents[id] = nil
-        content?.state.suspend()
+        content?.panes.forEach { $0.state.suspend() }
         if content != nil, content === shown, !model.tabs.isEmpty {
             showActiveTab()
         } else {
@@ -313,7 +375,74 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
     }
 
     private func folder(of tab: Tab) -> URL {
-        contents[tab.id]?.state.history.current ?? URL(filePath: tab.place.path, directoryHint: .isDirectory)
+        let place = tab.split.flatMap { $0.isSecondActive ? $0.second : nil } ?? tab.place
+        return contents[tab.id]?.state.history.current ?? URL(filePath: place.path, directoryHint: .isDirectory)
+    }
+
+    // MARK: - Panes
+
+    /// Commands, the status bar and the outline go to `pane`. Its selection stays whoever's it was.
+    private func activate(_ pane: Pane) {
+        let previous = shown.active
+        guard pane !== previous, shown.activate(pane) else { return }
+        pane.state.defaultSort = previous.state.defaultSort
+        showPanes()
+        showLocation()
+        showItemCount()
+        sizer.forget()
+        sizer.show(pane.table.selectedItems, isUsers: pane.table.isSelectionUsers)
+        syncQuickLook()
+        manager.scheduleSave()
+    }
+
+    /// The outline, and which address bar is in use.
+    private func showPanes() {
+        shown.showPanes()
+        addressBar.isHidden = shown.isSplit
+    }
+
+    private func switchPane() {
+        guard let other = shown.other else { return }
+        activate(other)
+        other.table.focus()
+    }
+
+    private func split(_ orientation: SplitState.Orientation) {
+        guard window?.attachedSheet == nil else { return }
+        window?.makeFirstResponder(nil)
+        if let pane = shown.split(orientation, persists: manager.persists, views: manager.views) {
+            wire(pane, of: shown)
+            adoptSettings(of: shown.active, to: pane)
+            show(pane)
+        }
+        showPanes()
+        shown.table.focus()
+        manager.scheduleSave()
+    }
+
+    private func closeOtherPane() {
+        guard window?.attachedSheet == nil, shown.isSplit else { return }
+        window?.makeFirstResponder(nil)
+        if let pane = shown.unsplit() {
+            pane.table.leaveScreen()
+            pane.table.stopReading()
+            pane.state.suspend()
+        }
+        showPanes()
+        showLocation()
+        shown.table.focus()
+        manager.scheduleSave()
+    }
+
+    private func transfer(move: Bool) {
+        guard let other = shown.other, other.table.isListingCurrent else { return }
+        let folder = other.state.history.current
+        withTarget { operations.transfer($0, to: folder, move: move) }
+    }
+
+    /// After a view option has been changed in the active pane.
+    private func shareViewOptions() {
+        if let other = shown.other { other.table.adoptViewOptions(from: fileTable) }
     }
 
     func showStrip() {
@@ -338,7 +467,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
     // MARK: - Where we were
 
     private func syncPlaces() {
-        for (id, content) in contents { model.setPlace(content.place, id) }
+        for (id, content) in contents {
+            model.setPlace(content.place, id)
+            model.setSplit(content.splitState, id)
+        }
     }
 
     var snapshot: WorkspaceState.Window {
@@ -346,15 +478,15 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         return .init(tabs: model, frame: window?.frame)
     }
 
-    private func bookmarkLocation(of content: TabContent) {
-        let folder = content.state.history.current
+    private func bookmarkLocation(of pane: Pane) {
+        let folder = pane.state.history.current
         let path = folder.lexicalPath
-        guard content.bookmark?.path != path else { return }
-        content.bookmark = (path, nil)
-        Task { [weak self, weak content] in
+        guard pane.bookmark?.path != path else { return }
+        pane.bookmark = (path, nil)
+        Task { [weak self, weak pane] in
             let data = await Self.bookmarkData(of: folder)
-            guard let content, content.bookmark?.path == path else { return }
-            content.bookmark = (path, data)
+            guard let pane, pane.bookmark?.path == path else { return }
+            pane.bookmark = (path, data)
             self?.manager.scheduleSave()
         }
     }
@@ -390,6 +522,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         volumes.onChange = { [weak self] _ in
             self?.statusBar.refreshFreeSpace()
             self?.addressBar.reread()
+            self?.contents.values.forEach { $0.panes.forEach { $0.addressBar.reread() } }
         }
     }
 
@@ -403,7 +536,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         sidebar.onClick = { [weak self] in self?.fileTable.focus() }
         // Keys must not go on reaching a sidebar that is out of sight.
         split.onCollapse = { [weak self] in
-            guard let self, !addressBar.isEditing else { return }
+            guard let self, !activeAddressBar.isEditing else { return }
             fileTable.focus()
         }
         navBar.onToggleSidebar = { [weak self] in self?.split.toggle() }
@@ -421,7 +554,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
             .goForward: { [weak self] in self?.state.goForward() },
             .goUp: { [weak self] in self?.state.goUp() },
             .openSelection: { [weak self] in self?.fileTable.openSelection() },
-            .editAddress: { [weak self] in self?.addressBar.beginEditing() },
+            .editAddress: { [weak self] in self?.activeAddressBar.beginEditing() },
+            .switchPane: { [weak self] in self?.switchPane() },
+            .copyToOtherPane: { [weak self] in self?.transfer(move: false) },
+            .moveToOtherPane: { [weak self] in self?.transfer(move: true) },
             .refresh: { [weak self] in
                 // What is deep inside a selected folder may have changed, so add it up again.
                 self?.sizer.forget()
@@ -433,8 +569,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
             .toggleSidebar: { [weak self] in self?.split.toggle() },
             .toggleHiddenFiles: { [weak self] in
                 // The user's own doing, like a refresh: what is left of their selection is theirs.
-                self?.fileTable.willRefresh()
-                self?.state.showHidden.toggle()
+                guard let self else { return }
+                let shows = !state.showHidden
+                for pane in shown.panes {
+                    pane.table.willRefresh()
+                    pane.state.showHidden = shows
+                }
             },
             .moveToTrash: { [weak self] in self?.withTarget { self?.operations.moveToTrash($0) } },
             .deletePermanently: { [weak self] in self?.withTarget { self?.operations.deletePermanently($0) } },
@@ -463,6 +603,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
             .openInNewWindow: { [weak self] in
                 if let folder = self?.fileTable.selectedFolder { self?.manager.newWindow(at: folder) }
             },
+            .quickLook: { [weak self] in self?.toggleQuickLook() },
         ]
         let numbered: [Command] = [
             .goToTab1, .goToTab2, .goToTab3, .goToTab4, .goToTab5, .goToTab6, .goToTab7, .goToTab8, .goToLastTab,
@@ -473,7 +614,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         dispatcher.isAvailable = { [weak self] in self?.isAvailable($0) ?? false }
         dispatcher.worksWhileTyping = { [weak self] command in
             if [.nextTab, .previousTab].contains(command) { return true }
-            return command == .editAddress && self?.addressBar.isEditing == false
+            return command == .editAddress && self?.activeAddressBar.isEditing == false
         }
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, let window else { return event }
@@ -487,6 +628,16 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
             let isTextInput = window.firstResponder is NSText
             return dispatcher.handle(event, firstResponderIsTextInput: isTextInput) ? nil : event
         }
+        // A click anywhere in a pane, its address bar too, makes it the active one.
+        let clicks: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+        mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: clicks) { [weak self] event in
+            guard let self, event.window === window, window?.attachedSheet == nil, shown.isSplit,
+                  let pane = shown.pane(at: event.locationInWindow) else { return event }
+            activate(pane)
+            // A header, scroller or margin takes no focus: the keys would stay in the other pane.
+            if shown.other?.table.isFocused == true { pane.table.focus() }
+            return event
+        }
     }
 
     func showKeepAwake() {
@@ -496,7 +647,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
 
     func showWorking(_ isWorking: Bool) { statusBar.showWorking(isWorking) }
 
-    func redrawCut() { fileTable.redrawCut() }
+    func redrawCut() { shown.panes.forEach { $0.table.redrawCut() } }
 
     // MARK: - File operations
 
@@ -514,8 +665,15 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         switch command {
         case .openSelection:
             fileTable.isFocused
+        case .switchPane:
+            shown.isSplit && window?.attachedSheet == nil
+        case .copyToOtherPane, .moveToOtherPane:
+            shown.isSplit && canActOnSelection && shown.other?.table.isListingCurrent == true
         case .openInNewWindow:
             fileTable.isFocused && window?.attachedSheet == nil && fileTable.selectedFolder != nil
+        case .quickLook:
+            fileTable.isFocused && window?.attachedSheet == nil && fileTable.isListingCurrent
+                && fileTable.selectedItems.count == 1
         case .newTab, .closeTab, .newWindow, .nextTab, .previousTab, .reopenClosed, .goToTab1, .goToTab2,
              .goToTab3, .goToTab4, .goToTab5, .goToTab6, .goToTab7, .goToTab8, .goToLastTab:
             window?.attachedSheet == nil
@@ -555,6 +713,106 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         withTarget { operations.compress($0, format: format) }
     }
 
+    // MARK: - Quick Look
+    //
+    // The app has one panel, which the windows take turns to control. Asking for it makes it, at a
+    // cost in launch time and memory, so only Space may do that.
+
+    /// The panel, if it has been made and is on screen with this window in control of it.
+    private var ownPreviewPanel: QLPreviewPanel? {
+        guard QLPreviewPanel.sharedPreviewPanelExists(), let panel = QLPreviewPanel.shared(),
+              panel.isVisible, panel.dataSource === self else { return nil }
+        return panel
+    }
+
+    /// Opens the preview over the single selected item, or closes it if it is already open.
+    private func toggleQuickLook() {
+        if ownPreviewPanel != nil { return closeQuickLook() }
+        guard let item = fileTable.selectedItems.first, let panel = QLPreviewPanel.shared() else { return }
+        previewItem = QuickLookItem(item)
+        // Ordering it front makes it ask who controls it; see `beginPreviewPanelControl`.
+        panel.makeKeyAndOrderFront(nil)
+        if panel.dataSource === self { panel.reloadData() }
+    }
+
+    private func closeQuickLook() {
+        previewItem = nil
+        ownPreviewPanel?.orderOut(nil)
+    }
+
+    /// Points an open preview at the active pane's selection, as after it changes, or a switch of
+    /// tab or pane; closes it if that is not one item.
+    private func syncQuickLook() {
+        guard let panel = ownPreviewPanel else { return }
+        guard pointPreviewAtSelection() else { return closeQuickLook() }
+        panel.reloadData()
+    }
+
+    private func pointPreviewAtSelection() -> Bool {
+        let selected = fileTable.selectedItems
+        previewItem = selected.count == 1 ? QuickLookItem(selected[0]) : nil
+        return previewItem != nil
+    }
+
+    // The panel asks the responder chain who controls it; the window controller is in that chain.
+    override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool { true }
+
+    // AppKit does not mark these two as the main thread's, though it calls them on it.
+    override func beginPreviewPanelControl(_ panel: QLPreviewPanel!) {
+        let panel = panel!
+        MainActor.assumeIsolated {
+            panel.dataSource = self
+            panel.delegate = self
+            // Taken over from another window, or just opened.
+            if pointPreviewAtSelection() {
+                panel.reloadData()
+            } else {
+                // Not from inside the hand-over.
+                Task { [weak self] in self?.syncQuickLook() }
+            }
+        }
+    }
+
+    override func endPreviewPanelControl(_ panel: QLPreviewPanel!) {
+        let panel = panel!
+        MainActor.assumeIsolated {
+            panel.dataSource = nil
+            panel.delegate = nil
+            previewItem = nil
+        }
+    }
+
+    // MARK: QLPreviewPanelDataSource
+
+    func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int {
+        previewItem == nil ? 0 : 1
+    }
+
+    func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> QLPreviewItem! {
+        index == 0 ? previewItem : nil
+    }
+
+    // MARK: QLPreviewPanelDelegate
+
+    /// Takes over the panel so its keys reach the window's command handling, and so the arrows and
+    /// Space keep working while it is open. Only key-downs: the key-up of the Space that opened
+    /// the panel also arrives here, and must not close it again at once.
+    func previewPanel(_ panel: QLPreviewPanel!, handle event: NSEvent!) -> Bool {
+        guard event.type == .keyDown else { return false }
+        // Arrow keys carry the numeric-pad and fn bits on real hardware too, so only the
+        // modifiers that change what a key means block the hand-off.
+        let blocked = event.modifierFlags.intersection([.control, .option, .command])
+        switch event.keyCode {
+        case 125, 126:  // up and down arrows move the selection, which moves the preview
+            if blocked.isEmpty { fileTable.forwardSelectionKey(event); return true }
+        case 49:  // space toggles the preview closed
+            if blocked.isEmpty { closeQuickLook(); return true }
+        default:
+            break
+        }
+        return false
+    }
+
     // MARK: - Clipboard and context menus
 
     private func setUpClipboardAndMenus() {
@@ -584,7 +842,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
             isAvailable: { [weak self] command in
                 guard let self else { return false }
                 // These take something away, so only what the user selected will do.
-                let removes: [Command] = [.moveToTrash, .deletePermanently, .mergeInto, .cut]
+                let removes: [Command] = [.moveToTrash, .deletePermanently, .mergeInto, .cut, .moveToOtherPane]
                 return isAvailable(command) && !(removes.contains(command) && !fileTable.isSelectionUsers)
             },
             compress: { [weak self] format in if self?.isAvailable(.compress) == true { self?.compress(format) } },
@@ -689,6 +947,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
     @objc func menuCompress7z(_ sender: Any?) { if isAvailable(.compress) { compress(.sevenZip) } }
     @objc func menuExtract(_ sender: Any?) { run(.extract) }
     @objc func menuMergeInto(_ sender: Any?) { run(.mergeInto) }
+    @objc func menuCopyToOtherPane(_ sender: Any?) { run(.copyToOtherPane) }
+    @objc func menuMoveToOtherPane(_ sender: Any?) { run(.moveToOtherPane) }
+    @objc func splitVertically(_ sender: Any?) { split(.vertical) }
+    @objc func splitHorizontally(_ sender: Any?) { split(.horizontal) }
+    @objc func unsplit(_ sender: Any?) { closeOtherPane() }
 
     private static let menuCommands: [Selector: Command] = [
         #selector(menuNewFolder): .newFolder, #selector(menuNewFromTemplate): .newTextDocument,
@@ -698,13 +961,23 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         #selector(menuExtract): .extract, #selector(menuMergeInto): .mergeInto,
         #selector(menuNewTextDocument): .newTextDocument, #selector(menuPasteMove): .pasteMove,
         #selector(menuInvertSelection): .invertSelection, #selector(menuOpenTerminal): .openTerminal,
+        #selector(menuCopyToOtherPane): .copyToOtherPane, #selector(menuMoveToOtherPane): .moveToOtherPane,
     ]
 
     // MARK: - View menu
 
-    @objc func toggleAllSizes(_ sender: Any?) { fileTable.toggleSizes() }
-    @objc func toggleProjectBadges(_ sender: Any?) { fileTable.toggleBadges() }
-    @objc func toggleItemCheckBoxes(_ sender: Any?) { fileTable.toggleCheckBoxes() }
+    @objc func toggleAllSizes(_ sender: Any?) {
+        fileTable.toggleSizes()
+        shareViewOptions()
+    }
+    @objc func toggleProjectBadges(_ sender: Any?) {
+        fileTable.toggleBadges()
+        shareViewOptions()
+    }
+    @objc func toggleItemCheckBoxes(_ sender: Any?) {
+        fileTable.toggleCheckBoxes()
+        shareViewOptions()
+    }
     @objc func applyViewToAllFolders(_ sender: Any?) { fileTable.applyViewToAll() }
     @objc func resetFolderView(_ sender: Any?) { fileTable.resetView() }
 
@@ -718,6 +991,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         switch menuItem.action {
+        case #selector(splitVertically): menuItem.state = shown.orientation == .vertical ? .on : .off
+        case #selector(splitHorizontally): menuItem.state = shown.orientation == .horizontal ? .on : .off
+        case #selector(unsplit): return shown.isSplit
         case #selector(toggleHiddenFiles): menuItem.state = state.showHidden ? .on : .off
         case #selector(toggleAllSizes): menuItem.state = fileTable.calculatesSizes ? .on : .off
         case #selector(toggleProjectBadges): menuItem.state = fileTable.showsBadges ? .on : .off
@@ -728,7 +1004,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
                 let needsSelection = ![.newFolder, .newTextDocument, .pasteMove, .invertSelection, .openTerminal]
                     .contains(command)
                 // These take something away, so only what the user selected will do.
-                let removes = [.moveToTrash, .deletePermanently, .mergeInto].contains(command)
+                let removes = [.moveToTrash, .deletePermanently, .mergeInto, .moveToOtherPane].contains(command)
                 return isAvailable(command) && !(needsSelection && fileTable.selectedItems.isEmpty)
                     && !(removes && !fileTable.isSelectionUsers)
             }
@@ -752,9 +1028,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
     func windowWillClose(_ notification: Notification) {
         // Recorded while the tabs can still say where they are.
         manager.windowWillClose(self)
-        for content in contents.values {
-            content.table.stopReading()
-            content.state.suspend()
+        closeQuickLook()
+        for pane in contents.values.flatMap(\.panes) {
+            pane.table.stopReading()
+            pane.state.suspend()
         }
         NotificationCenter.default.removeObserver(self, name: NSApplication.didBecomeActiveNotification, object: nil)
         statusBar.setRefreshesPeriodically(false)
@@ -762,6 +1039,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         sidebar.stopWatching()
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
         keyMonitor = nil
+        if let mouseMonitor { NSEvent.removeMonitor(mouseMonitor) }
+        mouseMonitor = nil
     }
 
     /// One alert, however many broken links were opened at once.

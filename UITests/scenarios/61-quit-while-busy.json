@@ -26,6 +26,7 @@
     {"waitFor": "quitStop"},
     {"click": "quitStop"},
     {"assertQuit": true, "timeoutMs": 10000},
-    {"shell": "cd \"$BUILD/opsfixtures\" && test \"$(stat -f %z mxops-big.bin)\" = 314572800 && test ! -e 'mxops-big - Copy.bin' && test \"$(ls -A | wc -l | tr -d ' ')\" = 5"}
+    {"shell": "cd \"$BUILD/opsfixtures\" && test \"$(stat -f %z mxops-big.bin)\" = 314572800 && test ! -e 'mxops-big - Copy.bin' && test \"$(ls -A | wc -l | tr -d ' ')\" = 5"},
+    {"shell": "! ls \"$BUILD/opsfixtures\"/.macexplorer-*.partial 2>/dev/null"}
   ]
 }

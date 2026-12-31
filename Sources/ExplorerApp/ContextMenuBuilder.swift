@@ -84,6 +84,12 @@ final class ActionMenuItem: NSMenuItem {
         command("Copy", .copy, to: menu)
         if let folder { add("Paste", to: menu, enabled: canPaste()) { [paste] in paste(folder) } }
         menu.addItem(.separator())
+        // Only a split tab has another pane.
+        if isAvailable(.copyToOtherPane) {
+            command("Copy to Other Pane", .copyToOtherPane, to: menu)
+            command("Move to Other Pane", .moveToOtherPane, to: menu)
+            menu.addItem(.separator())
+        }
         command("Rename", .rename, to: menu)
         command("Duplicate", .duplicate, to: menu)
         if isAvailable(.compress) {

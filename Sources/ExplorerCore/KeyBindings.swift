@@ -9,6 +9,8 @@ public enum Command: String, Sendable, Codable, CaseIterable, CodingKeyRepresent
     case newTab, closeTab, newWindow, nextTab, previousTab
     case goToTab1, goToTab2, goToTab3, goToTab4, goToTab5, goToTab6, goToTab7, goToTab8, goToLastTab
     case reopenClosed, openInNewWindow
+    case switchPane, copyToOtherPane, moveToOtherPane
+    case quickLook
     // later milestones append cases; never reorder/rename (persisted)
 }
 
@@ -25,7 +27,7 @@ public struct KeyModifiers: OptionSet, Sendable, Codable, Hashable {
 
 public struct KeyChord: Sendable, Codable, Hashable {
     /// Lowercased character, or named key: "return", "delete", "up", "down", "left", "right",
-    /// "f2", "f5", "space", "escape", "tab", "[", "]", ".".
+    /// "f2", "f5", "f6", "space", "escape", "tab", "[", "]", ".".
     public let key: String
     public let modifiers: KeyModifiers
 
@@ -93,7 +95,9 @@ public struct KeyBindings: Sendable, Codable, Equatable {
         .openInNewWindow: [KeyChord(key: "return", modifiers: .option)],
         // Unbound, but listed, so that the defaults equal what decoding them gives.
         .newTextDocument: [], .compress: [], .extract: [], .mergeInto: [],
-        .openTerminal: [], .keepAwake: [],
+        .openTerminal: [], .keepAwake: [], .copyToOtherPane: [], .moveToOtherPane: [],
+        .switchPane: [KeyChord(key: "f6")],
+        .quickLook: [KeyChord(key: "space")],
     ])
 
     private init(chords: [Command: [KeyChord]]) {

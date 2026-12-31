@@ -178,6 +178,8 @@ import ExplorerCore
         add("7z", #selector(BrowserWindowController.menuCompress7z), to: compress)
         add("Extract", #selector(BrowserWindowController.menuExtract), to: menu)
         add("Merge Into\u{2026}", #selector(BrowserWindowController.menuMergeInto), to: menu)
+        add("Copy to Other Pane", #selector(BrowserWindowController.menuCopyToOtherPane), to: menu)
+        add("Move to Other Pane", #selector(BrowserWindowController.menuMoveToOtherPane), to: menu)
         menu.addItem(.separator())
         // Backspace, which is how a menu names the Delete key.
         add("Move to Trash", #selector(BrowserWindowController.menuMoveToTrash), to: menu, key: "\u{8}")
@@ -199,6 +201,16 @@ import ExplorerCore
             action: #selector(BrowserWindowController.toggleSidebarPane), keyEquivalent: "s"
         )
         sidebar.keyEquivalentModifierMask = [.control, .command]
+        menu.addItem(.separator())
+        menu.addItem(
+            withTitle: "Split Vertically",
+            action: #selector(BrowserWindowController.splitVertically), keyEquivalent: ""
+        )
+        menu.addItem(
+            withTitle: "Split Horizontally",
+            action: #selector(BrowserWindowController.splitHorizontally), keyEquivalent: ""
+        )
+        menu.addItem(withTitle: "Unsplit", action: #selector(BrowserWindowController.unsplit), keyEquivalent: "")
         menu.addItem(.separator())
         for (title, action) in [
             ("Calculate All Sizes", #selector(BrowserWindowController.toggleAllSizes)),

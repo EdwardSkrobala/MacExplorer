@@ -9,6 +9,7 @@
     {"key": "delete", "mods": ["command"]},
     {"key": "delete", "mods": ["shift"]},
     {"key": "space"},
+    {"key": "space"},
     {"key": "delete"},
     {"sleepMs": 800},
     {"assertHidden": "confirmDelete"},

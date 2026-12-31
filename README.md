@@ -15,7 +15,7 @@ It's free and open source (MIT). It's meant to grow: features get added on deman
 
 The whole project is built with [Claude Code](https://claude.com/claude-code): design, plans, code, tests and reviews. The design documents in [`docs/`](docs/) show how it was specified and decided, step by step.
 
-## Features (v0.6)
+## Features (v0.7)
 
 - **Explorer layout:** Back, Forward, **Up** and Recent locations; an address bar with clickable path segments (each with a subfolder menu) that turns into an editable path with ⌘L / Alt+D.
 - **Details table only:** Name, Date Modified, Kind, Size, plus optional Date Created, Date Added and Extension. Sort by any column, keep folders on top, reorder and resize columns. Rows match Finder's spacing and use real file icons.
@@ -28,6 +28,8 @@ The whole project is built with [Claude Code](https://claude.com/claude-code): d
 - **Works with Finder both ways:** copy in Finder and paste here (and back), ⌘X / ⌘V to move, ⌥⌘V to paste-move; drag files between MacExplorer and Finder, the Desktop or the Dock (same drive moves, another drive copies; ⌥ copies, ⌘ moves); drop onto folder rows, sidebar folders or address-bar segments; spring-loaded folders.
 - **Right-click menus:** Open, Open With, Open Terminal Here, Cut/Copy/Paste, Rename, Duplicate, Compress/Extract, Merge Into, Add to Favorites, Copy Path, Share, Services, New, Sort By. Invert Selection with ⌃⌘I.
 - **Tabs and windows:** Explorer-style tabs (⌘T, ⌘W, ⌃Tab, ⌘1–9; middle-click or ⌘-click a folder to open it in a new tab); drag to reorder or out into a new window; Duplicate, Pin and Colour from the tab menu, with automatic colours by project or top-level folder; ⌘N new window, ⌥Enter opens a folder in a new window; ⌘⇧T reopens closed tabs and windows; every window and tab is restored after relaunch.
+- **Dual pane** (Total Commander style): View ▸ Split Vertically / Horizontally gives the tab two independent browsers; F6 switches panes; Copy / Move to Other Pane; drag between panes; the split is remembered per tab.
+- **Quick Look:** Space previews the selected file; ↑/↓ move through items while it's open; Space or Esc closes it.
 - **Views that remember:** each folder keeps its own sort and columns (View ▸ Apply This View to All Folders / Reset); Back and Forward return to the exact scroll position and selection.
 - **Folder sizes:** View ▸ Calculate All Sizes fills in folder sizes in the background, so folders sort by size too.
 - **Project badges:** folders holding a Git, Docker, Terraform, Node, Swift, Rust, Go, Python, Java or Ruby project get a small badge and say so in the Kind column.
@@ -36,7 +38,7 @@ The whole project is built with [Claude Code](https://claude.com/claude-code): d
 - **Undo everything:** ⌘Z / ⇧⌘Z for every operation; undo never deletes, it uses the Trash.
 - **Safe by design:** Replace sends the old item to the Trash; ⌫ only acts on a selection you made; system folders, your home folder and its standard folders are refused; archives can't write outside their folder.
 - **Progress and conflicts:** a progress window with Cancel for long operations, Replace / Skip / Keep Both with "do this for all", Skip / Retry / Cancel on errors.
-- **Fast and small:** launches in about 0.2 s, draws a 10,000-item folder in about 0.1 s, about 45 MB of memory, 2.8 MB app. Pure AppKit, no dependencies.
+- **Fast and small:** launches in about 0.2 s, draws a 10,000-item folder in about 0.1 s, small memory footprint, 4 MB app. Pure AppKit, no dependencies.
 
 ### Keyboard (Windows-style defaults)
 
@@ -62,6 +64,8 @@ The whole project is built with [Claude Code](https://claude.com/claude-code): d
 | Next / previous tab | ⌃Tab / ⌃⇧Tab |
 | Reopen closed tab | ⌘⇧T |
 | New window | ⌘N |
+| Switch pane | F6 |
+| Quick Look | Space |
 
 ## Install
 
@@ -102,15 +106,20 @@ make test     # unit tests (use this rather than plain `swift test`)
 
 ## Roadmap
 
-- **Next — dual pane** (Total Commander style), Quick Look, Get Info with permissions, extended attributes and file hashes, wildcard search, sessions, frequent folders.
-- **Tabs** (Explorer-style, with colours by location, pinning and reopen), **dual pane** (Total Commander style), Quick Look, Get Info with permissions, extended attributes, tags and file hashes, search with wildcards.
-- **Settings** for every key binding, a customizable toolbar with your own commands and scripts, keep-awake button, split/join large files, "which process is using this file".
+- **Next:** Get Info (⌘I) with permissions, extended attributes and file hashes (SHA-256, MD5, SHA-1, SHA-512); then permission editing with an autofix for permission errors, wildcard search, saved sessions, frequent folders, "which process is using this file", and a Tags editor.
+- **Later:** Settings for every key binding, a customizable toolbar with your own commands and scripts, split/join large files.
 
 The full specification is in [`docs/superpowers/specs/2026-12-30-explorer-design.md`](docs/superpowers/specs/2026-12-30-explorer-design.md).
 
 ## Contributing
 
 Issues and pull requests are welcome. Please run `make test` (and `make ui-check` for UI changes) before sending a PR.
+
+## Contributors
+
+- **[EdwardSkrobala](https://github.com/EdwardSkrobala)**: idea, product decisions, review.
+- **Claude Code** (Anthropic): design, planning and most of the implementation.
+- **Qwen4** (local model via Cline in VS Code): implementation since milestone 5b.
 
 ## License
 

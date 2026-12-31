@@ -23,9 +23,9 @@ trap './scripts/ui-volume.sh destroy || true' EXIT
 
 failures=0
 for scenario in "${scenarios[@]}"; do
-    # The 5x, 6x and 7x scenarios change files, each in a fresh copy of its own fixtures.
+    # The 5x, 6x, 7x and 9x scenarios change files, each in a fresh copy of its own fixtures.
     case "$(basename "$scenario")" in
-    [567]*) ./scripts/make-opsfixtures.sh ;;
+    [5679]*) ./scripts/make-opsfixtures.sh ;;
     esac
     "$AXDRIVE" run "$scenario" --app build/MacExplorer.app --fixtures build/fixtures || failures=$((failures + 1))
 done

@@ -15,7 +15,8 @@ public struct WorkspaceState: Codable, Equatable, Sendable {
         }
     }
 
-    private static let version = 1
+    /// 2 added split tabs; 1 is still read.
+    private static let version = 2
     /// A larger file is not read, so that it cannot delay the launch.
     public static let sizeLimit = 1024 * 1024
 
@@ -47,7 +48,7 @@ public struct WorkspaceState: Codable, Equatable, Sendable {
     /// Nil if the data is corrupt, too large or of another version.
     public static func decode(_ data: Data) -> WorkspaceState? {
         guard data.count <= sizeLimit, let stored = try? JSONDecoder().decode(Stored.self, from: data),
-              stored.version == version
+              (1...version).contains(stored.version)
         else { return nil }
         return WorkspaceState(windows: stored.state.windows, recentlyClosed: stored.state.recentlyClosed)
     }

@@ -78,11 +78,17 @@ import ExplorerCore
             var restored = saved?.windows ?? []
             if let path = options.openPath, var front = restored.popLast() {
                 if let tab = front.tabs.active {
-                    var history = tab.place.history
+                    // In a split tab, the pane that was active.
+                    let second = tab.split.flatMap { $0.isSecondActive ? $0 : nil }
+                    var history = (second?.second ?? tab.place).history
                     history.visit(path)
-                    front.tabs.setPlace(
-                        WindowState(history: history, bookmark: nil, selection: [], scroll: nil), tab.id
-                    )
+                    let place = WindowState(history: history, bookmark: nil, selection: [], scroll: nil)
+                    if var split = second {
+                        split.second = place
+                        front.tabs.setSplit(split, tab.id)
+                    } else {
+                        front.tabs.setPlace(place, tab.id)
+                    }
                 }
                 restored.append(front)
             }

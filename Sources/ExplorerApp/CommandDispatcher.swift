@@ -34,16 +34,17 @@ import ExplorerCore
         return true
     }
 
-    private static let functionKeys: Set<String> = ["f5"]
+    private static let functionKeys: Set<String> = ["f5", "f6"]
     private static let fileCommands: Set<Command> = [
         .moveToTrash, .deletePermanently, .rename, .newFolder, .newTextDocument, .duplicate, .undo, .redo,
         .compress, .extract, .mergeInto,
-        .copy, .cut, .paste, .pasteMove, .invertSelection,
+        .copy, .cut, .paste, .pasteMove, .invertSelection, .copyToOtherPane, .moveToOtherPane,
     ]
     private static let oncePerPress: Set<Command> = [
         .openSelection, .moveToTrash, .deletePermanently, .rename, .newFolder, .newTextDocument, .duplicate,
         .compress, .extract, .mergeInto, .copy, .cut, .paste, .pasteMove, .openTerminal, .keepAwake,
-        .newTab, .closeTab, .newWindow, .reopenClosed, .openInNewWindow,
+        .newTab, .closeTab, .newWindow, .reopenClosed, .openInNewWindow, .switchPane, .copyToOtherPane,
+        .moveToOtherPane,
     ]
 }
 
@@ -55,7 +56,7 @@ extension KeyChord {
         12: "q", 13: "w", 14: "e", 15: "r", 16: "y", 17: "t", 31: "o", 32: "u", 34: "i", 35: "p",
         37: "l", 38: "j", 40: "k", 45: "n", 46: "m", 30: "]", 33: "[", 47: ".",
         36: "return", 76: "return", 48: "tab", 49: "space", 51: "delete", 53: "escape",
-        96: "f5", 120: "f2", 123: "left", 124: "right", 125: "down", 126: "up",
+        96: "f5", 97: "f6", 120: "f2", 123: "left", 124: "right", 125: "down", 126: "up",
     ]
 
     /// The chord a key-down event stands for; nil if it has no key we can name.

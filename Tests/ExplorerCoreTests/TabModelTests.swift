@@ -128,7 +128,7 @@ struct WorkspaceStateTests {
         #expect(WorkspaceState.decode(Data()) == nil)
         #expect(WorkspaceState.decode(Data(count: WorkspaceState.sizeLimit + 1)) == nil)
         let other = String(decoding: state().encoded(), as: UTF8.self)
-            .replacingOccurrences(of: "\"version\":1", with: "\"version\":2")
+            .replacingOccurrences(of: "\"version\":2", with: "\"version\":3")
         #expect(WorkspaceState.decode(Data(other.utf8)) == nil)
     }
 

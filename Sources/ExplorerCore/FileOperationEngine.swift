@@ -79,6 +79,8 @@ final class FileOperationEngine {
             case let .compress(items, format): try await compress(items, format: format)
             case let .extract(archive): try await extract(archive)
             case let .setTags(changes): try await setTags(changes)
+            case let .setXattr(url, name, value): try await setXattr(url, name: name, value: value)
+            case let .removeXattr(url, name): try await removeXattr(url, name: name)
             }
         } catch {
             // Only cancellation gets this far; what was done is recorded.
@@ -119,7 +121,7 @@ final class FileOperationEngine {
         case .duplicate: some.map { .duplicate($0) }
         case let .setTags(changes): some.map { done in .setTags(changes.filter { done.contains($0.url) }) }
         // One item, done whole or not at all.
-        case .createFolder, .createFile, .rename, .compress, .extract: operation
+        case .createFolder, .createFile, .rename, .compress, .extract, .setXattr, .removeXattr: operation
         // All or none, so what is left after a failure is not the operation's to repeat.
         case .mergeInto, .deletePermanently, .batchRename: nil
         }
@@ -239,7 +241,7 @@ final class FileOperationEngine {
             } else {
                 totalItems += 1
             }
-        case .trashCreated, .renameBack, .recreateFolder, .restoreTags:
+        case .trashCreated, .renameBack, .recreateFolder, .restoreTags, .restoreXattr:
             totalItems += 1
         }
     }
@@ -274,6 +276,17 @@ final class FileOperationEngine {
             let path = FS.path(url)
             currentName = FS.name(path)
             _ = try await attempt(path) { try TagStore.restore(snapshot, to: path) }
+            finishItem(bytes: 0)
+        case let .restoreXattr(url, name, previous):
+            let path = FS.path(url)
+            currentName = FS.name(path)
+            _ = try await attempt(path) {
+                if let previous {
+                    try ExtendedAttributes.write(name, previous, at: path)
+                } else {
+                    try ExtendedAttributes.remove(name, at: path)
+                }
+            }
             finishItem(bytes: 0)
         case let .recreateFolder(url, attributes):
             let path = FS.path(url)
@@ -1158,6 +1171,64 @@ final class FileOperationEngine {
         }
     }
 
+    private func setXattr(_ url: URL, name: String, value: Data) async throws {
+        totalItems = 1
+        let path = FS.path(url)
+        currentName = FS.name(path)
+        try await item(url) {
+            // Nothing is written unless the old value is known: undo would take it to be absent.
+            // The outer nil is a skip, the inner one an absent attribute.
+            guard let before = try await attempt(path, { try ExtendedAttributes.value(name, of: url) })
+            else { return false }
+            let written: Void? = try await attempt(path) {
+                do {
+                    try ExtendedAttributes.write(name, value, at: path)
+                } catch {
+                    // Put the old value back, as far as the item lets it.
+                    restorePrevious(before, name: name, at: path)
+                    throw error
+                }
+            }
+            guard written != nil else { return false }
+            steps.append(RecordedStep(.restoreXattr(url, name: name, previous: before)))
+            return true
+        }
+        finishItem(bytes: 0)
+    }
+
+    private func removeXattr(_ url: URL, name: String) async throws {
+        totalItems = 1
+        let path = FS.path(url)
+        currentName = FS.name(path)
+        try await item(url) {
+            // Nothing is written unless the old value is known: undo would take it to be absent.
+            // The outer nil is a skip, the inner one an absent attribute.
+            guard let before = try await attempt(path, { try ExtendedAttributes.value(name, of: url) })
+            else { return false }
+            let written: Void? = try await attempt(path) {
+                do {
+                    try ExtendedAttributes.remove(name, at: path)
+                } catch {
+                    restorePrevious(before, name: name, at: path)
+                    throw error
+                }
+            }
+            guard written != nil else { return false }
+            steps.append(RecordedStep(.restoreXattr(url, name: name, previous: before)))
+            return true
+        }
+        finishItem(bytes: 0)
+    }
+
+    /// Puts the recorded old value back after a half-done write.
+    private func restorePrevious(_ previous: Data?, name: String, at path: String) {
+        if let previous {
+            try? ExtendedAttributes.write(name, previous, at: path)
+        } else {
+            try? ExtendedAttributes.remove(name, at: path)
+        }
+    }
+
     private func rename(_ item: URL, to newName: String) async throws {
         totalItems = 1
         let source = FS.path(item)
@@ -1557,6 +1628,7 @@ extension FileOperation {
         case .compress: "Compress"
         case .extract: "Extract"
         case .setTags: "Tags"
+        case .setXattr, .removeXattr: "Extended Attribute"
         }
     }
 }
