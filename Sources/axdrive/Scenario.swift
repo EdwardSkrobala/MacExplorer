@@ -26,6 +26,7 @@ enum StepAction {
     case chooseMenuItem(String)
     case menuBar([String])
     case assertQuit(Bool)
+    case quit
     case assertAppHidden(Bool)
     case assertTitle(id: String, matcher: Matcher)
     case assertColumns(id: String, titles: [String])
@@ -126,6 +127,8 @@ struct Step {
         case "assertQuit", "assertAppHidden":
             guard let expected = value as? Bool else { throw ScenarioError("\(name) takes true or false") }
             action = name == "assertQuit" ? .assertQuit(expected) : .assertAppHidden(expected)
+        // As the Dock would ask: no window has to take a key.
+        case "quit": action = .quit
         case "chooseMenuItem": action = .chooseMenuItem(try string())
         case "assertTitle": action = .assertTitle(id: try field("id"), matcher: try matcher())
         case "assertColumns": action = .assertColumns(id: try field("id"), titles: try field("equals"))

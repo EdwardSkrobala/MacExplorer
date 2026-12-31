@@ -1235,6 +1235,8 @@ final class FileOperationEngine {
             let info = try FS.existingInfo(source)
             let targetInfo = try directoryInfo(target)
             guard FS.isDirectory(info) else { throw FS.Failure.posix(ENOTDIR) }
+            // Before anything moves: the emptied folder would be refused only at the end.
+            try refuseProtected(source, info)
             guard !FS.contains(info, path: target) else {
                 throw FS.Failure("A folder cannot be merged into itself.")
             }

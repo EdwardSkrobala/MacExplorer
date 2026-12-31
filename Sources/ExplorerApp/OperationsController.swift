@@ -71,6 +71,10 @@ import ExplorerCore
             cancel?.performClick(nil)
             return nil
         }
+        // With keyboard navigation, Space presses what has the focus. Laid out first, or the
+        // alert chooses for itself.
+        alert.layout()
+        alert.window.initialFirstResponder = cancel
         alert.beginSheetModal(for: target.window) { [self] response in
             if let returnCancels { NSEvent.removeMonitor(returnCancels) }
             guard response == .alertFirstButtonReturn else { return }

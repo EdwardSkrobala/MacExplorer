@@ -321,6 +321,11 @@ struct Runner {
             }
             guard let item, client.press(item) else { throw ScenarioError("cannot choose \(path)") }
             settle()
+        case .quit:
+            guard NSRunningApplication(processIdentifier: process.processIdentifier)?.terminate() == true else {
+                throw ScenarioError("cannot ask the app to quit")
+            }
+            settle()
         case .assertQuit(let expected):
             if expected {
                 try eventually(step.timeoutMs) { _ in process.isRunning ? "the app did not quit" : nil }

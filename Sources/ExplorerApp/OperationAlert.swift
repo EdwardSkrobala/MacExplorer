@@ -32,9 +32,13 @@ import AppKit
         }
         NSApp.activate()
         return await withCheckedContinuation { continuation in
-            // From the run loop, so that the main actor's other work goes on under the alert.
-            RunLoop.main.perform {
-                MainActor.assumeIsolated { continuation.resume(returning: alert.runModal()) }
+            // From the run loop, so that the main actor's other work goes on under the alert. In the
+            // modal panel mode too: AppKit stays in it while a quit is waiting for its answer.
+            RunLoop.main.perform(inModes: [.default, .modalPanel]) {
+                MainActor.assumeIsolated {
+                    // Cancelled before it could be shown, when there is nothing to end yet.
+                    continuation.resume(returning: run.isCancelled ? .abort : alert.runModal())
+                }
             }
         }
     }

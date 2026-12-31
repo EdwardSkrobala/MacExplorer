@@ -29,7 +29,8 @@ import ExplorerCore
         handle?.cancel()
         guard let sheet else { return }
         if NSApp.modalWindow == sheet {
-            NSApp.stopModal(withCode: .abort)
+            // Unlike stopModal, takes effect when not called from the alert's own events.
+            NSApp.abortModal()
         } else {
             // A sheet still waiting its turn has no parent yet.
             (sheet.sheetParent ?? window)?.endSheet(sheet, returnCode: .abort)

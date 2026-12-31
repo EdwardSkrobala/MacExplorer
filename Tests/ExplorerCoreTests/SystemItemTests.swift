@@ -33,6 +33,25 @@ import Testing
         return home
     }
 
+    @Test func aStandardFolderIsNotEmptiedByAMerge() async throws {
+        let tmp = try TempDir()
+        defer { tmp.remove() }
+        let home = try homeFolder(in: tmp)
+        let documents = home.appending(path: "Documents", directoryHint: .isDirectory)
+        try write("x", to: documents.appending(path: "x"))
+        let target = try tmp.dir("target")
+        let answers = Answers()
+
+        let result = await answers.run(
+            .mergeInto(source: documents, target: target), on: Spy().queue(home: home)
+        )
+
+        #expect(answers.errors.count == 1)
+        #expect(result.undo == nil)
+        #expect(tree(documents) == ["x"])
+        #expect(tree(target) == [])
+    }
+
     @Test(arguments: [false, true])
     func theHomeFolderAndItsStandardFoldersStay(permanently: Bool) async throws {
         let tmp = try TempDir()
