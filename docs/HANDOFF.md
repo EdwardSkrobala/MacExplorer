@@ -8,7 +8,7 @@ Read this first in every session, whichever agent you are. Update it at the end 
 - Scenario fixes that came with it: `91-quick-look` waits for the preview window with a retry loop (the panel takes up to ~2.5 s to composite — QuickLookUIService attach); `50-trash-undo` presses Space twice (open then close) because Space now opens the panel; `61-quit-while-busy` cleanup also removes the `.macexplorer-*.partial` staging file a stopped copy leaves behind.
 - Gate 2026-12-31: `make test` 373+6 pass (Qwen reported 430; Claude re-ran: 373 — always paste the real line); `make ui-check` 67/67; `make bench` 6/7 (idle memory 86 MB, environmental — see Open issues).
 - Task 2 reviewed by Claude: code fixes correct; scenarios 91, 50, 61 pass.
-- **Next: Task 3 step 3 (PermissionInfo, read only)** from `docs/qwen-tasks/m5b-task3.md`. Steps 1–2 done: FileHasher (5f8fcc8), ExtendedAttributes read side (51299dd) — `names(of:)`/`value(_:of:)`/`display(_:_)` with `XATTR_NOFOLLOW`, plist decoders for wherefroms/user tags, hex fallback; 6 tests. Gate: make test 384+6 pass; bench 6/7 (idle memory 86 MB, environmental, unchanged); ui-check not run (brief: core-only steps, no UI changes).
+- **Next: Task 3 step 4 (setXattr / removeXattr with undo)** from `docs/qwen-tasks/m5b-task3.md`. Steps 1–3 done: FileHasher (5f8fcc8), ExtendedAttributes read side (51299dd), PermissionInfo read-only (b3fae06) — `Access`, owner/group via getpwuid/getgrgid, `unixString`/`octal` with s/t bits, `hasACL` via `acl_get_link_np`, lstat. Gate: make test 389+6 pass; bench 6/7 (idle memory 86 MB, environmental, unchanged); ui-check not run (brief: core-only steps, no UI changes).
 - Tasks 6–7 (admin password) are security-sensitive: use Claude for them or for their review.
 
 ## Open issues carried forward
@@ -27,6 +27,8 @@ Read this first in every session, whichever agent you are. Update it at the end 
 - Full lists: `docs/superpowers/notes/m*-carryover.md`.
 
 ## Log
+
+- 2026-12-31 — Task 3 step 3 (PermissionInfo read-only) done by Cline (b3fae06): `Sources/ExplorerCore/PermissionInfo.swift` + 5 tests (0o644 rows/strings, 0o600 everyone none, 0o755 folder, direct-init 0o4755 → "rwsr-xr-x"/"4755", owner == NSUserName()). `mode` keeps the special bits (st_mode & 0o7777 is 12 bits), so `octal` is just `String(mode, radix: 8)`. Gate: make test 389+6 pass; bench 6/7 (idle memory environmental); ui-check skipped per the brief. Next: step 4, setXattr/removeXattr with undo.
 
 - 2026-12-31 — Task 3 step 2 (ExtendedAttributes read side) done by Cline (51299dd): `Sources/ExplorerCore/ExtendedAttributes.swift` + 6 tests (set/read-back, missing → nil, wherefroms two lines, user-tag colour suffix stripped, symlink NOFOLLOW proof, hex fallback). No write functions yet — those come with step 4 through the engine. Gate: make test 384+6 pass; bench 6/7 (idle memory environmental); ui-check skipped per the brief. Next: step 3, PermissionInfo read only.
 
