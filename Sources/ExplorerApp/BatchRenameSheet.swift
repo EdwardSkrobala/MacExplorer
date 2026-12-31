@@ -176,8 +176,17 @@ import ExplorerCore
         previews = RenamePlan.preview(
             items: items, mode: renameMode, existingNames: folder.names, caseInsensitive: folder.caseInsensitive
         )
-        apply.isEnabled = Self.canApply(previews)
+        apply.isEnabled = !Self.isMissingText(renameMode) && Self.canApply(previews)
         table.reloadData()
+    }
+
+    /// The text the mode is about has not been typed.
+    static func isMissingText(_ mode: RenameMode) -> Bool {
+        switch mode {
+        case .format(let text, _, _): text.isEmpty
+        case .replace(let find, _, _): find.isEmpty
+        case .add(let text, _): text.isEmpty
+        }
     }
 
     /// An item keeping its name stands in no one's way; anything else wrong does.

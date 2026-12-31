@@ -83,10 +83,11 @@ final class NameCellView: TextCellView {
         icon.frame = centred(x: 2, width: 16, height: 16)
     }
 
-    func configure(_ item: FileItem, icons: IconCache) {
+    func configure(_ item: FileItem, icons: IconCache, isCut: Bool = false) {
         label.stringValue = item.name
-        isDimmed = item.isHidden
-        icon.alphaValue = item.isHidden ? 0.5 : 1
+        isDimmed = item.isHidden || isCut
+        icon.alphaValue = item.isHidden || isCut ? 0.5 : 1
+        label.setAccessibilityHelp(isCut ? "Cut" : nil)
         let key = IconCache.Key(item)
         iconKey = key
         if let cached = icons.cachedIcon(for: key) {

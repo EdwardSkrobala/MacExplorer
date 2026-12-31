@@ -19,6 +19,47 @@ private final class GestureTableView: NSTableView, NSMenuItemValidation {
     var onUndo: (() -> Void)?
     var onRedo: (() -> Void)?
     private var renameClick: Task<Void, Never>?
+    /// The context menu for the row, or for the background with -1.
+    var contextMenu: (_ row: Int) -> NSMenu? = { _ in nil }
+    var canRun: (Command) -> Bool = { _ in false }
+    var onCommand: (Command) -> Void = { _ in }
+    /// The files a service would act on.
+    var serviceURLs: () -> [URL] = { [] }
+    var onEscape: () -> Void = {}
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        cancelRenameClick()
+        return contextMenu(row(at: convert(event.locationInWindow, from: nil)))
+    }
+
+    // MARK: - Clipboard, for the Edit menu
+
+    @objc func copy(_ sender: Any?) { onCommand(.copy) }
+    @objc func cut(_ sender: Any?) { onCommand(.cut) }
+    @objc func paste(_ sender: Any?) { onCommand(.paste) }
+
+    // MARK: - Services
+
+    override func validRequestor(
+        forSendType sendType: NSPasteboard.PasteboardType?, returnType: NSPasteboard.PasteboardType?
+    ) -> Any? {
+        if returnType == nil, let sendType, Self.serviceTypes.contains(sendType), !serviceURLs().isEmpty {
+            return self
+        }
+        return super.validRequestor(forSendType: sendType, returnType: returnType)
+    }
+
+    static let serviceTypes: [NSPasteboard.PasteboardType] = [
+        .fileURL, NSPasteboard.PasteboardType("NSFilenamesPboardType"),
+    ]
+
+    @objc(writeSelectionToPasteboard:types:)
+    func writeSelection(to pasteboard: NSPasteboard, types: [NSPasteboard.PasteboardType]) -> Bool {
+        let urls = serviceURLs()
+        guard !urls.isEmpty else { return false }
+        pasteboard.clearContents()
+        return pasteboard.writeObjects(urls.map { $0 as NSURL })
+    }
 
     func cancelRenameClick() {
         renameClick?.cancel()
@@ -74,6 +115,9 @@ private final class GestureTableView: NSTableView, NSMenuItemValidation {
             let title = redoTitle()
             menuItem.title = title ?? "Redo"
             return title != nil
+        case #selector(copy(_:)): return canRun(.copy)
+        case #selector(cut(_:)): return canRun(.cut)
+        case #selector(paste(_:)): return canRun(.paste)
         default:
             return true
         }
@@ -81,6 +125,7 @@ private final class GestureTableView: NSTableView, NSMenuItemValidation {
 
     override func keyDown(with event: NSEvent) {
         cancelRenameClick()
+        if event.keyCode == 53 { onEscape() }
         super.keyDown(with: event)
         if Self.selects(event) { onSelectionGesture?() }
     }
@@ -164,6 +209,12 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
     private var items: [FileItem] = []
     private var folder: URL?
     private var revision: Int?
+    var isCut: (URL) -> Bool = { _ in false }
+    /// Builds the context menu: for the selected items, or for the background with none.
+    var makeContextMenu: (_ items: [FileItem]) -> NSMenu? = { _ in nil }
+    var onCommand: (Command) -> Void = { _ in } { didSet { table.onCommand = onCommand } }
+    var canRun: (Command) -> Bool = { _ in false } { didSet { table.canRun = canRun } }
+    var onEscape: () -> Void = {} { didSet { table.onEscape = onEscape } }
 
     init(state: BrowserState, persists: Bool) {
         self.state = state
@@ -274,6 +325,8 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
             self?.reportSelection()
         }
         table.onClickTracked = { [weak self] in self?.update() }
+        table.contextMenu = { [weak self] in self?.contextMenu(row: $0) }
+        table.serviceURLs = { [weak self] in self?.selectedItems.map(\.url) ?? [] }
         table.onRenameClick = { [weak self] row in
             guard let self, items.indices.contains(row) else { return }
             beginRename(items[row].url)
@@ -282,6 +335,41 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
         renameEditor.onCommit = { [weak self] url, typed in self?.onRename?(url, typed) }
         table.target = self
         table.doubleAction = #selector(openClickedRow)
+    }
+
+    // MARK: - Context menu, selection and cut
+
+    private func contextMenu(row: Int) -> NSMenu? {
+        guard isListingCurrent else { return nil }
+        renameEditor.finish(commit: true)
+        view.window?.makeFirstResponder(table)
+        guard items.indices.contains(row) else { return makeContextMenu([]) }
+        // A right-click chooses what it is on, keeping a selection it is part of.
+        if !table.selectedRowIndexes.contains(row) {
+            table.selectRowIndexes([row], byExtendingSelection: false)
+        }
+        userSelected()
+        restoring = nil
+        isSelectionUsers = true
+        reportSelection()
+        return makeContextMenu(selectedItems)
+    }
+
+    func invertSelection() {
+        guard isListingCurrent else { return }
+        restoring = nil
+        table.selectRowIndexes(
+            IndexSet(items.indices).subtracting(table.selectedRowIndexes), byExtendingSelection: false
+        )
+    }
+
+    var hasItems: Bool { !items.isEmpty }
+
+    /// What is cut has changed: the rows shown are drawn again.
+    func redrawCut() {
+        table.reloadData(
+            forRowIndexes: IndexSet(items.indices), columnIndexes: IndexSet(table.tableColumns.indices)
+        )
     }
 
     // MARK: - Columns
@@ -684,6 +772,12 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
         return URL(filePath: items[row].url.path, directoryHint: .isDirectory) as NSURL
     }
 
+    /// Shows a sort chosen elsewhere in the header, which then sets `state`.
+    func sort(by descriptor: FileSortDescriptor) {
+        state.sort.foldersFirst = descriptor.foldersFirst
+        table.sortDescriptors = [NSSortDescriptor(key: descriptor.key.rawValue, ascending: descriptor.ascending)]
+    }
+
     func tableView(_ tableView: NSTableView, sortDescriptorsDidChange oldDescriptors: [NSSortDescriptor]) {
         guard let chosen = tableView.sortDescriptors.first, let key = chosen.key.flatMap(SortKey.init) else { return }
         state.sort = FileSortDescriptor(key: key, ascending: chosen.ascending, foldersFirst: state.sort.foldersFirst)
@@ -697,7 +791,7 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
         let reused = tableView.makeView(withIdentifier: identifier, owner: nil)
         if key == .name {
             let cell = reused as? NameCellView ?? NameCellView(identifier: identifier)
-            cell.configure(item, icons: icons)
+            cell.configure(item, icons: icons, isCut: isCut(item.url))
             return cell
         }
         let cell = reused as? TextCellView ?? TextCellView(identifier: identifier)
@@ -711,7 +805,7 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
         case .size: Formatters.size(item)
         case .name: item.name
         }
-        cell.configure(text, dimmed: item.isHidden)
+        cell.configure(text, dimmed: item.isHidden || isCut(item.url))
         return cell
     }
 

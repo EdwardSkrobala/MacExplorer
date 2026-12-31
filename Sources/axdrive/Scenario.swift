@@ -37,6 +37,12 @@ enum StepAction {
     case screenshotScreen(name: String)
     case relaunch
     case assertTopRow(id: String, equals: String)
+    case contextMenu(Target, path: [String])
+    case finder(action: FinderAction, path: String, names: [String])
+}
+
+enum FinderAction: String {
+    case open, select, copy, paste, assertSelection, close
 }
 
 /// Where the mouse goes: an element, one of a table's rows, or one of its column headers.
@@ -119,6 +125,15 @@ struct Step {
         case "drag":
             let ends = value as? [String: Any]
             action = .drag(from: try Target(json: ends?["from"]), to: try Target(json: ends?["to"]))
+        // A right-click, then the item at these titles down the menu.
+        case "contextMenu": action = .contextMenu(try Target(json: value), path: try field("item"))
+        case "finder":
+            guard let chosen = FinderAction(rawValue: try field("do")) else {
+                throw ScenarioError("finder does not know this \"do\"")
+            }
+            action = .finder(
+                action: chosen, path: try field("path"), names: (value as? [String: Any])?["names"] as? [String] ?? []
+            )
         case "menuBar":
             guard let path = value as? [String], path.count > 1 else {
                 throw ScenarioError("menuBar takes a menu and the titles down to an item")

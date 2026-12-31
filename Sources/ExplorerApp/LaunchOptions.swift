@@ -18,6 +18,11 @@ struct LaunchOptions {
     /// `EXPLORER_TEMPLATES_DIR` names one, else a temporary one does.
     var templatesDirectory = Templates.defaultDirectory
 
+    /// `EXPLORER_TERMINAL_APP=<bundle id>` and `EXPLORER_TERMINAL_RECORD=<file>`, in UI tests only:
+    /// the terminal asked for, and where the request is written instead of opening it.
+    var terminalApp: String?
+    var terminalRecord: URL?
+
     static func parse(_ args: [String], env: [String: String]) -> LaunchOptions {
         var openPath: URL?
         if let flag = args.firstIndex(of: "--open"), flag + 1 < args.count {
@@ -30,6 +35,9 @@ struct LaunchOptions {
             stateSuite: uiTest ? env["EXPLORER_STATE_SUITE"] : nil
         )
         if uiTest {
+            options.terminalApp = env["EXPLORER_TERMINAL_APP"]
+            options.terminalRecord = env["EXPLORER_TERMINAL_RECORD"].map { URL(filePath: $0) }
+                ?? FileManager.default.temporaryDirectory.appending(path: "MacExplorer-uitest-terminal.txt")
             options.copyRate = env["EXPLORER_UI_COPY_RATE"].flatMap(Int.init)
             let temporary = FileManager.default.temporaryDirectory
                 .appending(path: "MacExplorer-uitest-templates", directoryHint: .isDirectory)

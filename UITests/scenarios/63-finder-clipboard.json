@@ -1,0 +1,23 @@
+{
+  "name": "finder-clipboard",
+  "setup": ["mkdir -p \"$BUILD/opsfixtures/from-finder\" \"$BUILD/opsfixtures/to-finder\" && echo delta > \"$BUILD/opsfixtures/from-finder/mxops-delta.txt\""],
+  "open": "$BUILD/opsfixtures",
+  "steps": [
+    {"assertRowCount": {"id": "fileTable", "equals": 6}},
+    {"finder": {"do": "open", "path": "$BUILD/opsfixtures/from-finder"}},
+    {"finder": {"do": "select", "path": "$BUILD/opsfixtures/from-finder", "names": ["mxops-delta.txt"]}},
+    {"finder": {"do": "copy", "path": "$BUILD/opsfixtures/from-finder"}},
+    {"finder": {"do": "close", "path": "$BUILD/opsfixtures"}},
+    {"clickRow": {"id": "fileTable", "title": "mxops-alpha.txt"}},
+    {"key": "v", "mods": ["command"]},
+    {"assertSelectedName": {"id": "fileTable", "equals": "mxops-delta.txt"}},
+    {"shell": "cd \"$BUILD/opsfixtures\" && test \"$(cat mxops-delta.txt)\" = delta && test -e from-finder/mxops-delta.txt"},
+    {"clickRow": {"id": "fileTable", "title": "mxops-alpha.txt"}},
+    {"key": "down", "mods": ["shift"]},
+    {"key": "c", "mods": ["command"]},
+    {"finder": {"do": "open", "path": "$BUILD/opsfixtures/to-finder"}},
+    {"finder": {"do": "paste", "path": "$BUILD/opsfixtures/to-finder"}},
+    {"shell": "cd \"$BUILD/opsfixtures/to-finder\" && test \"$(cat mxops-alpha.txt)\" = alpha && test \"$(ls | wc -l | tr -d ' ')\" = 2"},
+    {"finder": {"do": "close", "path": "$BUILD/opsfixtures"}}
+  ]
+}

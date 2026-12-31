@@ -1,0 +1,14 @@
+{
+  "name": "invert-selection",
+  "open": "$BUILD/opsfixtures",
+  "steps": [
+    {"assertRowCount": {"id": "fileTable", "equals": 4}},
+    {"clickRow": {"id": "fileTable", "title": "mxops-alpha.txt"}},
+    {"key": "i", "mods": ["control", "command"]},
+    {"key": "c", "mods": ["command"]},
+    {"shell": "test \"$(pbpaste | sort | tr '\\n' ' ')\" = 'mxops-beta.txt mxops-folder mxops-gamma.txt '"},
+    {"menuBar": ["Edit", "Invert Selection"]},
+    {"key": "c", "mods": ["command"]},
+    {"shell": "test \"$(pbpaste)\" = mxops-alpha.txt"}
+  ]
+}

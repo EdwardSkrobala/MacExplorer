@@ -48,9 +48,31 @@ import ExplorerCore
         return (try? Templates.list(in: directory)) ?? []
     }
 
+    /// A menu like File ▸ New with a Folder item on top, for a context menu.
+    func contextMenu() -> NSMenu {
+        load()
+        let copy = NSMenu(title: "New")
+        copy.addItem(
+            withTitle: "Folder", action: #selector(BrowserWindowController.menuNewFolder(_:)), keyEquivalent: ""
+        )
+        fill(copy, with: shown ?? [])
+        return copy
+    }
+
     private func show(_ templates: [Template]) {
         shown = templates
         menu.removeAllItems()
+        fill(menu, with: templates)
+    }
+
+    private func fill(_ menu: NSMenu, with templates: [Template]) {
+        // Offered even when its template has been removed.
+        if !templates.contains(where: { $0.url.lastPathComponent == "Text Document.txt" }) {
+            menu.addItem(
+                withTitle: "Text Document",
+                action: #selector(BrowserWindowController.menuNewTextDocument(_:)), keyEquivalent: ""
+            )
+        }
         for template in templates {
             let item = menu.addItem(
                 withTitle: template.name, action: #selector(BrowserWindowController.menuNewFromTemplate(_:)),
@@ -58,7 +80,7 @@ import ExplorerCore
             )
             item.representedObject = template.url
         }
-        if !templates.isEmpty { menu.addItem(.separator()) }
+        menu.addItem(.separator())
         menu.addItem(
             withTitle: "Open Templates Folder",
             action: #selector(BrowserWindowController.menuOpenTemplates(_:)), keyEquivalent: ""

@@ -19,6 +19,8 @@ private let specDefaults: [(KeyChord, Command)] = [
     (chord("delete", [.option, .command]), .deletePermanently), (chord("delete", .shift), .deletePermanently),
     (chord("f2"), .rename), (chord("n", [.shift, .command]), .newFolder), (chord("d", .command), .duplicate),
     (chord("z", .command), .undo), (chord("z", [.shift, .command]), .redo),
+    (chord("c", .command), .copy), (chord("x", .command), .cut), (chord("v", .command), .paste),
+    (chord("v", [.option, .command]), .pasteMove), (chord("i", [.control, .command]), .invertSelection),
 ]
 
 @Suite struct KeyBindingsTests {
@@ -37,7 +39,7 @@ private let specDefaults: [(KeyChord, Command)] = [
         #expect(Command.allCases == [
             .goBack, .goForward, .goUp, .openSelection, .editAddress, .refresh, .toggleSidebar, .toggleHiddenFiles,
             .moveToTrash, .deletePermanently, .rename, .newFolder, .newTextDocument, .duplicate, .undo, .redo,
-            .compress, .extract, .mergeInto,
+            .compress, .extract, .mergeInto, .copy, .cut, .paste, .pasteMove, .invertSelection, .openTerminal,
         ])
         #expect(KeyBindings.defaults.chords(for: .newTextDocument) == [])
     }
@@ -77,10 +79,10 @@ private let specDefaults: [(KeyChord, Command)] = [
     }
 
     @Test func decodingSkipsUnknownCommands() throws {
-        let bindings = try decode(["launchRockets": [["key": "x", "modifiers": 1]], "goUp": [["key": "u", "modifiers": 1]]])
+        let bindings = try decode(["launchRockets": [["key": "y", "modifiers": 1]], "goUp": [["key": "u", "modifiers": 1]]])
 
         #expect(bindings.chords(for: .goUp) == [chord("u", .command)])
-        #expect(bindings.command(for: chord("x", .command)) == nil)
+        #expect(bindings.command(for: chord("y", .command)) == nil)
     }
 
     @Test func decodingFillsMissingCommandsWithDefaults() throws {

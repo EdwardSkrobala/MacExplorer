@@ -28,6 +28,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
     private let sizer = SelectionSizer()
     private let volumes = VolumeMonitor()
     private let operations: OperationsController
+    private let templates: TemplatesMenu?
+    private let terminal: TerminalLauncher
     private var isShowingAlert = false
     /// Told once the window has closed; the app goes on without it.
     var onClose: (() -> Void)?
@@ -37,7 +39,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
     private var bookmark: (path: String, data: Data?)?
 
     /// Starts in `open`, or else where the last run left off, or else at home.
-    init(open: URL?, persists: Bool, operations: OperationsController, saver: WindowStateSaver? = nil) {
+    init(
+        open: URL?, persists: Bool, operations: OperationsController, saver: WindowStateSaver? = nil,
+        templates: TemplatesMenu? = nil, terminal: TerminalLauncher = TerminalLauncher()
+    ) {
+        self.templates = templates
+        self.terminal = terminal
         self.saver = saver
         self.operations = operations
         let saved = saver?.load()
@@ -75,6 +82,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         state.onBrokenLink = { [weak self] in self?.showBrokenLinkAlert() }
         state.onOpenFailed = { [weak self] in self?.showOpenFailedAlert($0) }
         setUpFileOperations()
+        setUpClipboardAndMenus()
         fileTable.confirmOpen = { [weak self] in self?.confirmOpening($0, proceed: $1) }
         setUpStatusBar()
         setUpCommands()
@@ -242,6 +250,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
             .mergeInto: { [weak self] in self?.withTarget { self?.operations.mergeInto($0) } },
             .undo: { [weak self] in self?.withTarget { self?.operations.undo($0) } },
             .redo: { [weak self] in self?.withTarget { self?.operations.redo($0) } },
+            .copy: { [weak self] in self?.withTarget { self?.operations.copy($0) } },
+            .cut: { [weak self] in self?.withTarget { self?.operations.cut($0) } },
+            .paste: { [weak self] in self?.withTarget { self?.operations.paste($0) } },
+            .pasteMove: { [weak self] in self?.withTarget { self?.operations.paste($0, move: true) } },
+            .invertSelection: { [weak self] in self?.fileTable.invertSelection() },
+            .openTerminal: { [weak self] in self?.openTerminalHere() },
         ]
         dispatcher.isAvailable = { [weak self] in self?.isAvailable($0) ?? false }
         dispatcher.worksWhileTyping = { [weak self] command in
@@ -291,6 +305,15 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         // Under a sheet the table keeps focus, and the menu's keys would still reach it.
         case .moveToTrash, .deletePermanently, .duplicate, .rename, .undo, .redo:
             fileTable.isFocused && window?.attachedSheet == nil
+        case .copy, .cut:
+            canActOnSelection
+        case .paste, .pasteMove:
+            fileTable.isFocused && window?.attachedSheet == nil && fileTable.isListingCurrent
+                && operations.clipboard.hasFiles
+        case .invertSelection:
+            fileTable.isFocused && window?.attachedSheet == nil && fileTable.isListingCurrent && fileTable.hasItems
+        case .openTerminal:
+            fileTable.isListingCurrent && !(window?.firstResponder is NSText) && window?.attachedSheet == nil
         case .newFolder, .newTextDocument:
             fileTable.isListingCurrent && !(window?.firstResponder is NSText) && window?.attachedSheet == nil
         case .compress:
@@ -315,11 +338,115 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         withTarget { operations.compress($0, format: format) }
     }
 
+    // MARK: - Clipboard and context menus
+
+    private func setUpClipboardAndMenus() {
+        let clipboard = operations.clipboard
+        fileTable.isCut = { [weak clipboard] in clipboard?.isCut($0) ?? false }
+        clipboard.onCutChange = { [weak fileTable] in fileTable?.redrawCut() }
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(refreshClipboard), name: NSApplication.didBecomeActiveNotification, object: nil
+        )
+        fileTable.onEscape = { [weak clipboard] in clipboard?.endCut() }
+        fileTable.onCommand = { [weak self] in self?.run($0) }
+        fileTable.canRun = { [weak self] in self?.isAvailable($0) ?? false }
+        fileTable.makeContextMenu = { [weak self] items in
+            guard let self else { return nil }
+            let builder = contextMenuBuilder
+            let current = state.history.current
+            return items.isEmpty ? builder.backgroundMenu(in: current) : builder.itemMenu(for: items, in: current)
+        }
+        addressBar.onOpenTerminal = { [weak self] in self?.openTerminal($0) }
+        addressBar.onCopyPath = { [weak self] in self?.copyPaths([$0], quoted: true) }
+        NSApp.registerServicesMenuSendTypes([.fileURL], returnTypes: [])
+    }
+
+    @objc private func refreshClipboard() {
+        operations.clipboard.refresh()
+    }
+
+    private var contextMenuBuilder: ContextMenuBuilder {
+        ContextMenuBuilder(
+            run: { [weak self] in self?.run($0) },
+            isAvailable: { [weak self] command in
+                guard let self else { return false }
+                // These take something away, so only what the user selected will do.
+                let removes: [Command] = [.moveToTrash, .deletePermanently, .mergeInto, .cut]
+                return isAvailable(command) && !(removes.contains(command) && !fileTable.isSelectionUsers)
+            },
+            compress: { [weak self] format in if self?.isAvailable(.compress) == true { self?.compress(format) } },
+            canPaste: { [weak self] in self?.operations.clipboard.hasFiles ?? false },
+            paste: { [weak self] folder in self?.withTarget { self?.operations.paste($0, into: folder) } },
+            openTerminal: { [weak self] in self?.openTerminal($0) },
+            openWith: { [weak self] in self?.open($0, with: $1) },
+            chooseApplication: { [weak self] in self?.chooseApplication(for: $0) },
+            addToFavorites: { [weak self] in self?.sidebar.addToFavorites($0) },
+            copyPaths: { [weak self] in self?.copyPaths($0, quoted: $1) },
+            newMenu: { [weak self] in self?.templates?.contextMenu() ?? NSMenu() },
+            sort: { [weak self] in self?.state.sort ?? FileSortDescriptor(key: .name, ascending: true, foldersFirst: true) },
+            setSort: { [weak self] in self?.fileTable.sort(by: $0) },
+            showsHidden: { [weak self] in self?.state.showHidden ?? false }
+        )
+    }
+
+    /// The one folder the user has selected, else the current one.
+    private func openTerminalHere() {
+        let selected = fileTable.selectedItems
+        let folder = fileTable.isSelectionUsers && selected.count == 1 && selected[0].isDirectory
+            ? selected[0].url : state.history.current
+        openTerminal(folder)
+    }
+
+    private func openTerminal(_ folder: URL) {
+        terminal.open(folder) { [weak self] in self?.showAlert("The terminal can't be opened.", $0) }
+    }
+
+    private func copyPaths(_ urls: [URL], quoted: Bool) {
+        let paths = urls.map { quoted ? "\"\($0.lexicalPath)\"" : $0.lexicalPath }
+        let pasteboard = operations.clipboard.pasteboard
+        pasteboard.clearContents()
+        pasteboard.setString(paths.joined(separator: "\n"), forType: .string)
+        operations.clipboard.refresh()
+    }
+
+    private func open(_ files: [URL], with application: URL) {
+        NSWorkspace.shared.open(
+            files, withApplicationAt: application, configuration: NSWorkspace.OpenConfiguration()
+        ) { [weak self] _, error in
+            guard let message = error?.localizedDescription else { return }
+            Task { @MainActor in self?.showAlert("The items can't be opened.", message) }
+        }
+    }
+
+    private func chooseApplication(for files: [URL]) {
+        guard let window, window.attachedSheet == nil else { return }
+        let panel = NSOpenPanel()
+        panel.directoryURL = URL(filePath: "/Applications", directoryHint: .isDirectory)
+        panel.allowedContentTypes = [.application]
+        panel.prompt = "Open"
+        panel.beginSheetModal(for: window) { [weak self] response in
+            if response == .OK, let application = panel.url { self?.open(files, with: application) }
+        }
+    }
+
+    private func showAlert(_ message: String, _ detail: String) {
+        guard !isShowingAlert, let window else { return }
+        isShowingAlert = true
+        let alert = NSAlert()
+        alert.messageText = message
+        alert.informativeText = detail
+        alert.beginSheetModal(for: window) { [weak self] _ in self?.isShowingAlert = false }
+    }
+
     private func run(_ command: Command) {
         if isAvailable(command) { dispatcher.handlers[command]?() }
     }
 
     @objc func menuNewFolder(_ sender: Any?) { run(.newFolder) }
+    @objc func menuNewTextDocument(_ sender: Any?) { run(.newTextDocument) }
+    @objc func menuPasteMove(_ sender: Any?) { run(.pasteMove) }
+    @objc func menuInvertSelection(_ sender: Any?) { run(.invertSelection) }
+    @objc func menuOpenTerminal(_ sender: Any?) { run(.openTerminal) }
     @objc func menuNewFromTemplate(_ sender: NSMenuItem) {
         guard let template = sender.representedObject as? URL, isAvailable(.newTextDocument) else { return }
         withTarget { operations.newFile(from: template, $0) }
@@ -350,6 +477,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         #selector(menuMoveToTrash): .moveToTrash, #selector(menuDeletePermanently): .deletePermanently,
         #selector(menuCompressZip): .compress, #selector(menuCompress7z): .compress,
         #selector(menuExtract): .extract, #selector(menuMergeInto): .mergeInto,
+        #selector(menuNewTextDocument): .newTextDocument, #selector(menuPasteMove): .pasteMove,
+        #selector(menuInvertSelection): .invertSelection, #selector(menuOpenTerminal): .openTerminal,
     ]
 
     // MARK: - View menu
@@ -368,7 +497,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         case #selector(toggleSidebarPane): menuItem.title = split.isCollapsed ? "Show Sidebar" : "Hide Sidebar"
         default:
             if let action = menuItem.action, let command = Self.menuCommands[action] {
-                let needsSelection = command != .newFolder && command != .newTextDocument
+                let needsSelection = ![.newFolder, .newTextDocument, .pasteMove, .invertSelection, .openTerminal]
+                    .contains(command)
                 // These take something away, so only what the user selected will do.
                 let removes = [.moveToTrash, .deletePermanently, .mergeInto].contains(command)
                 return isAvailable(command) && !(needsSelection && fileTable.selectedItems.isEmpty)
@@ -387,6 +517,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
     }
 
     func windowWillClose(_ notification: Notification) {
+        NotificationCenter.default.removeObserver(self, name: NSApplication.didBecomeActiveNotification, object: nil)
         saveState()
         statusBar.setRefreshesPeriodically(false)
         sizer.cancel()

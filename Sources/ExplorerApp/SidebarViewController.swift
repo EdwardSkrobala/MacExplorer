@@ -296,6 +296,11 @@ private final class SidebarNode: NSObject {
 
     // MARK: - Pinning
 
+    func addToFavorites(_ folders: [URL]) {
+        // Before the saved pins are read, a change would overwrite them.
+        if isLoaded { pin(folders, before: nil) }
+    }
+
     private func pin(_ urls: [URL], before: URL?) {
         Task {
             let folders = await Self.folders(in: urls)

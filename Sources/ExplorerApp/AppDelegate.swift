@@ -32,7 +32,7 @@ import ExplorerCore
         let defaults = options.uiTest ? options.stateSuite.flatMap { UserDefaults(suiteName: $0) } : .standard
         let browser = BrowserWindowController(
             open: open, persists: !options.uiTest, operations: operations,
-            saver: defaults.map(WindowStateSaver.init)
+            saver: defaults.map(WindowStateSaver.init), templates: templates, terminal: terminalLauncher()
         )
         if let window = browser.window {
             if options.uiTest {
@@ -52,6 +52,17 @@ import ExplorerCore
         browser.showWindow(nil)
         NSApp.activate()
         self.browser = browser
+    }
+
+    /// A UI test opens no terminal and reads no user default.
+    private func terminalLauncher() -> TerminalLauncher {
+        var launcher = TerminalLauncher()
+        if options.uiTest {
+            let chosen = options.terminalApp
+            launcher.configured = { chosen }
+            launcher.record = options.terminalRecord
+        }
+        return launcher
     }
 
     /// The Dock icon, or opening the app again, brings a window back. Where we were is restored;
@@ -154,6 +165,7 @@ import ExplorerCore
             modifiers: [.command, .shift])
         menu.addItem(withTitle: "New", action: nil, keyEquivalent: "").submenu = templates.menu
         menu.addItem(.separator())
+        add("Open Terminal Here", #selector(BrowserWindowController.menuOpenTerminal), to: menu)
         add("Duplicate", #selector(BrowserWindowController.menuDuplicate), to: menu, key: "d")
         let f2 = String(UnicodeScalar(UInt16(NSF2FunctionKey)).map(Character.init) ?? " ")
         add("Rename", #selector(BrowserWindowController.menuRename), to: menu, key: f2, modifiers: [])
@@ -204,7 +216,16 @@ import ExplorerCore
         menu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
         menu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
         menu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        let move = menu.addItem(
+            withTitle: "Move Item Here", action: #selector(BrowserWindowController.menuPasteMove), keyEquivalent: "v"
+        )
+        move.keyEquivalentModifierMask = [.command, .option]
         menu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        let invert = menu.addItem(
+            withTitle: "Invert Selection",
+            action: #selector(BrowserWindowController.menuInvertSelection), keyEquivalent: "i"
+        )
+        invert.keyEquivalentModifierMask = [.command, .control]
         return menu
     }
 }

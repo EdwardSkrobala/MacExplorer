@@ -6,6 +6,8 @@ final class AddressBarView: NSView, NSTextFieldDelegate {
     var onNavigate: ((URL) -> Void)?
     /// A file's path was entered.
     var onRevealFile: ((URL) -> Void)?
+    var onOpenTerminal: ((URL) -> Void)?
+    var onCopyPath: ((URL) -> Void)?
     /// Edit mode ended and focus should go back to the folder's contents.
     var onFocusContent: (() -> Void)?
     /// Whether the subfolder menus include hidden folders.
@@ -186,6 +188,7 @@ final class AddressBarView: NSView, NSTextFieldDelegate {
         crumbs = segments.enumerated().map { index, segment in
             let name = BreadcrumbSegmentButton(title: segment.title, identifier: "breadcrumbSegment-\(index)")
             name.action = #selector(openSegment)
+            name.menu = segmentMenu(segment.url)
             let chevron = BreadcrumbSegmentButton(
                 symbol: "chevron.right", label: "Folders in \(segment.title)",
                 identifier: "breadcrumbChevron-\(index)"
@@ -249,6 +252,13 @@ final class AddressBarView: NSView, NSTextFieldDelegate {
         (isEditing ? NSColor.controlAccentColor : .separatorColor).setStroke()
         outline.lineWidth = isEditing ? 2 : 1
         outline.stroke()
+    }
+
+    private func segmentMenu(_ url: URL) -> NSMenu {
+        let menu = NSMenu()
+        menu.addItem(ActionMenuItem("Open Terminal Here") { [weak self] in self?.onOpenTerminal?(url) })
+        menu.addItem(ActionMenuItem("Copy Path") { [weak self] in self?.onCopyPath?(url) })
+        return menu
     }
 
     @objc private func openSegment(_ button: NSButton) {
