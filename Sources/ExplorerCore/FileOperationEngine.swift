@@ -1176,7 +1176,10 @@ final class FileOperationEngine {
         let path = FS.path(url)
         currentName = FS.name(path)
         try await item(url) {
-            let before = try? ExtendedAttributes.value(name, of: url)
+            // Nothing is written unless the old value is known: undo would take it to be absent.
+            // The outer nil is a skip, the inner one an absent attribute.
+            guard let before = try await attempt(path, { try ExtendedAttributes.value(name, of: url) })
+            else { return false }
             let written: Void? = try await attempt(path) {
                 do {
                     try ExtendedAttributes.write(name, value, at: path)
@@ -1198,7 +1201,10 @@ final class FileOperationEngine {
         let path = FS.path(url)
         currentName = FS.name(path)
         try await item(url) {
-            let before = try? ExtendedAttributes.value(name, of: url)
+            // Nothing is written unless the old value is known: undo would take it to be absent.
+            // The outer nil is a skip, the inner one an absent attribute.
+            guard let before = try await attempt(path, { try ExtendedAttributes.value(name, of: url) })
+            else { return false }
             let written: Void? = try await attempt(path) {
                 do {
                     try ExtendedAttributes.remove(name, at: path)

@@ -143,14 +143,40 @@ import Darwin
         let tmp = try TempDir()
         defer { tmp.remove() }
         let file = try tmp.file("f")
+        try set("com.macexplorer.test", Data("old".utf8), on: file)
         let journal = UndoJournal(), queue = FileOperationQueue()
 
         _ = await run(.setXattr(file, name: "com.macexplorer.test", value: Data("new".utf8)), journal, queue)
-        try FileManager.default.removeItem(at: file)
-        try Data("other".utf8).write(to: file)
+        // Made while the first still exists, so that it cannot get the same inode.
+        let replacement = try tmp.file("replacement")
+        try set("com.macexplorer.test", Data("theirs".utf8), on: replacement)
+        _ = try FileManager.default.replaceItemAt(file, withItemAt: replacement, options: .usingNewMetadataOnly)
 
         let result = await journal.undo(using: queue)
-        #expect(try ExtendedAttributes.value("com.macexplorer.test", of: file) == nil)
+        #expect(try ExtendedAttributes.value("com.macexplorer.test", of: file) == Data("theirs".utf8))
         #expect(result?.errors.isEmpty == false)
+    }
+
+    /// A write-only file takes writes but gives nothing back: with the old value unknown, nothing
+    /// may be written, or undo would take it to have been absent.
+    @Test(arguments: [false, true])
+    func unreadableOldValueIsNotOverwritten(removing: Bool) async throws {
+        let tmp = try TempDir()
+        defer { tmp.remove() }
+        let file = try tmp.file("f")
+        try set("com.macexplorer.test", Data("old".utf8), on: file)
+        let path = file.path(percentEncoded: false)
+        #expect(chmod(path, 0o200) == 0)
+        let journal = UndoJournal(), queue = FileOperationQueue()
+
+        let operation: FileOperation = removing
+            ? .removeXattr(file, name: "com.macexplorer.test")
+            : .setXattr(file, name: "com.macexplorer.test", value: Data("new".utf8))
+        let result = await run(operation, journal, queue)
+
+        #expect(chmod(path, 0o600) == 0)
+        #expect(try ExtendedAttributes.value("com.macexplorer.test", of: file) == Data("old".utf8))
+        #expect(!result.errors.isEmpty)
+        #expect(result.undo == nil)
     }
 }
