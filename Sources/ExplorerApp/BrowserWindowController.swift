@@ -56,8 +56,6 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
     private var templates: TemplatesMenu? { manager.templates }
     private var terminal: TerminalLauncher { manager.terminal }
     private var isShowingAlert = false
-    /// The Quick Look preview, shown over the active pane's selection by Space.
-    private lazy var previewPanel = QLPreviewPanel.shared()
     /// The item being previewed, kept so the panel can follow the selection while it is open.
     private var previewItem: QuickLookItem?
     init(manager: WindowManager, tabs: TabModel, contents: [TabContent]) {
@@ -141,6 +139,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         sizer.forget()
         sizer.show(content.table.selectedItems, isUsers: content.table.isSelectionUsers)
         content.table.focus()
+        syncQuickLook()
         manager.scheduleSave()
     }
 
@@ -203,7 +202,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
             guard let self, let content, let pane, isActive(content, pane) else { return }
             sizer.show($0, isUsers: pane.table.isSelectionUsers)
             manager.scheduleSave()
-            self.refreshQuickLook()
+            syncQuickLook()
         }
         table.onFocus = { [weak self, weak content, weak pane] in
             guard let self, let content, let pane, content === shown else { return }
@@ -392,6 +391,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         showItemCount()
         sizer.forget()
         sizer.show(pane.table.selectedItems, isUsers: pane.table.isSelectionUsers)
+        syncQuickLook()
         manager.scheduleSave()
     }
 
@@ -712,50 +712,72 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
     }
 
     // MARK: - Quick Look
+    //
+    // The app has one panel, which the windows take turns to control. Asking for it makes it, at a
+    // cost in launch time and memory, so only Space may do that.
+
+    /// The panel, if it has been made and is on screen with this window in control of it.
+    private var ownPreviewPanel: QLPreviewPanel? {
+        guard QLPreviewPanel.sharedPreviewPanelExists(), let panel = QLPreviewPanel.shared(),
+              panel.isVisible, panel.dataSource === self else { return nil }
+        return panel
+    }
 
     /// Opens the preview over the single selected item, or closes it if it is already open.
     private func toggleQuickLook() {
-        guard let panel = previewPanel else { return }
-        if panel.isVisible {
-            closeQuickLook()
-            return
-        }
-        guard let item = fileTable.selectedItems.first else { return }
+        if ownPreviewPanel != nil { return closeQuickLook() }
+        guard let item = fileTable.selectedItems.first, let panel = QLPreviewPanel.shared() else { return }
         previewItem = QuickLookItem(item)
-        panel.dataSource = self
-        panel.delegate = self
-        panel.currentPreviewItemIndex = 0
+        // Ordering it front makes it ask who controls it; see `beginPreviewPanelControl`.
         panel.makeKeyAndOrderFront(nil)
+        if panel.dataSource === self { panel.reloadData() }
     }
 
     private func closeQuickLook() {
         previewItem = nil
-        previewPanel?.orderOut(nil)
+        ownPreviewPanel?.orderOut(nil)
     }
 
-    /// The preview follows the selection while it is open, as Finder's does.
-    private func refreshQuickLook() {
-        guard let panel = previewPanel, panel.isVisible else { return }
-        if let item = fileTable.selectedItems.first, fileTable.selectedItems.count == 1 {
-            previewItem = QuickLookItem(item)
-            panel.reloadData()
-        } else {
-            closeQuickLook()
-        }
+    /// Points an open preview at the active pane's selection, as after it changes, or a switch of
+    /// tab or pane; closes it if that is not one item.
+    private func syncQuickLook() {
+        guard let panel = ownPreviewPanel else { return }
+        guard pointPreviewAtSelection() else { return closeQuickLook() }
+        panel.reloadData()
+    }
+
+    private func pointPreviewAtSelection() -> Bool {
+        let selected = fileTable.selectedItems
+        previewItem = selected.count == 1 ? QuickLookItem(selected[0]) : nil
+        return previewItem != nil
     }
 
     // The panel asks the responder chain who controls it; the window controller is in that chain.
     override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool { true }
 
+    // AppKit does not mark these two as the main thread's, though it calls them on it.
     override func beginPreviewPanelControl(_ panel: QLPreviewPanel!) {
-        panel.dataSource = self
-        panel.delegate = self
+        let panel = panel!
+        MainActor.assumeIsolated {
+            panel.dataSource = self
+            panel.delegate = self
+            // Taken over from another window, or just opened.
+            if pointPreviewAtSelection() {
+                panel.reloadData()
+            } else {
+                // Not from inside the hand-over.
+                Task { [weak self] in self?.syncQuickLook() }
+            }
+        }
     }
 
     override func endPreviewPanelControl(_ panel: QLPreviewPanel!) {
-        panel.dataSource = nil
-        panel.delegate = nil
-        previewItem = nil
+        let panel = panel!
+        MainActor.assumeIsolated {
+            panel.dataSource = nil
+            panel.delegate = nil
+            previewItem = nil
+        }
     }
 
     // MARK: QLPreviewPanelDataSource
