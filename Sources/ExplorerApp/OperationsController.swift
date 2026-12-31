@@ -174,6 +174,25 @@ import ExplorerCore
         }
     }
 
+    /// Copy or Move to Other Pane. A move takes something away, so the selection has to be the
+    /// user's own.
+    func transfer(_ target: OperationsTarget, to folder: URL, move: Bool) {
+        let urls = target.table.selectedItems.map(\.url)
+        guard target.table.isListingCurrent, !urls.isEmpty, !move || mayRemoveSelection(target) else { return }
+        // Both panes on one folder: there is nowhere to go.
+        guard folder.lexicalPath != target.state.history.current.lexicalPath,
+              !DropPolicy.isInside(folder, urls) else {
+            if playsSounds { NSSound.beep() }
+            return
+        }
+        if move { target.table.selectNeighbourOfSelection() }
+        let ticket = target.table.selectionTicket
+        Task {
+            let result = await perform(move ? .move(urls, to: folder) : .copy(urls, to: folder), in: target)
+            if move { target.table.selectWhenListed(result.errors.map(\.url), ticket: ticket) }
+        }
+    }
+
     func newFolder(_ target: OperationsTarget) {
         create(.createFolder(in: target.state.history.current, name: nil), in: target)
     }

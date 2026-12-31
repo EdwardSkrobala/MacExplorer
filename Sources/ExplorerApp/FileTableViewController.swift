@@ -9,6 +9,15 @@ private final class GestureTableView: NSTableView, NSMenuItemValidation {
     /// would land on another one.
     private(set) var isTrackingClick = false
     var onClickTracked: (() -> Void)?
+    /// The table has been given the keyboard.
+    var onFocus: (() -> Void)?
+
+    override func becomeFirstResponder() -> Bool {
+        let accepted = super.becomeFirstResponder()
+        if accepted { onFocus?() }
+        return accepted
+    }
+
     /// A click on the name of the row that was already the only one selected, and no second click
     /// after it: Finder's way to start renaming.
     var onRenameClick: ((_ row: Int) -> Void)?
@@ -261,6 +270,9 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
     var onCommand: (Command) -> Void = { _ in } { didSet { table.onCommand = onCommand } }
     var canRun: (Command) -> Bool = { _ in false } { didSet { table.canRun = canRun } }
     var onEscape: () -> Void = {} { didSet { table.onEscape = onEscape } }
+    var onFocus: () -> Void = {} { didSet { table.onFocus = onFocus } }
+    /// Tells the panes of a split tab apart.
+    var accessibilityName = "fileTable" { didSet { table.setAccessibilityIdentifier(accessibilityName) } }
 
     init(state: BrowserState, persists: Bool, views: FolderViews? = nil) {
         self.state = state
@@ -378,7 +390,7 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
         table.allowsTypeSelect = true
         table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
         table.sortDescriptors = [NSSortDescriptor(key: state.sort.key.rawValue, ascending: state.sort.ascending)]
-        table.setAccessibilityIdentifier("fileTable")
+        table.setAccessibilityIdentifier(accessibilityName)
         // Link is what pinning in the sidebar asks for.
         table.setDraggingSourceOperationMask([.copy, .move, .link, .generic], forLocal: true)
         table.setDraggingSourceOperationMask([.copy, .move, .link, .generic], forLocal: false)

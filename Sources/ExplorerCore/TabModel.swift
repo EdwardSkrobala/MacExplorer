@@ -1,5 +1,38 @@
 import Foundation
 
+/// The second pane of a split tab. The first is the tab's own `place`.
+public struct SplitState: Codable, Equatable, Sendable {
+    /// Vertical has the panes side by side, horizontal one above the other.
+    public enum Orientation: String, Codable, Sendable { case vertical, horizontal }
+
+    public var orientation: Orientation
+    /// The first pane's share of the room, within `ratios`.
+    public var ratio: Double
+    public var second: WindowState
+    public var isSecondActive: Bool
+
+    public static let ratios = 0.1...0.9
+
+    public init(
+        orientation: Orientation, ratio: Double = 0.5, second: WindowState, isSecondActive: Bool = false
+    ) {
+        self.orientation = orientation
+        self.ratio = ratio.isFinite ? min(max(ratio, Self.ratios.lowerBound), Self.ratios.upperBound) : 0.5
+        self.second = second
+        self.isSecondActive = isSecondActive
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            orientation: try values.decode(Orientation.self, forKey: .orientation),
+            ratio: try values.decode(Double.self, forKey: .ratio),
+            second: try values.decode(WindowState.self, forKey: .second),
+            isSecondActive: try values.decode(Bool.self, forKey: .isSecondActive)
+        )
+    }
+}
+
 /// One tab as kept across launches: where it was, whether it is pinned, and its colour.
 public struct Tab: Codable, Equatable, Sendable, Identifiable {
     public var id: UUID
@@ -8,12 +41,18 @@ public struct Tab: Codable, Equatable, Sendable, Identifiable {
     /// Changed only through `TabModel.setPinned`, which keeps pinned tabs on the left.
     public fileprivate(set) var isPinned: Bool
     public var color: TabColorChoice
+    /// Nil for one pane.
+    public var split: SplitState?
 
-    public init(id: UUID = UUID(), place: WindowState, isPinned: Bool = false, color: TabColorChoice = .automatic) {
+    public init(
+        id: UUID = UUID(), place: WindowState, isPinned: Bool = false, color: TabColorChoice = .automatic,
+        split: SplitState? = nil
+    ) {
         self.id = id
         self.place = place
         self.isPinned = isPinned
         self.color = color
+        self.split = split
     }
 }
 
@@ -39,7 +78,10 @@ public struct TabModel: Codable, Equatable, Sendable {
         let stored = try values.decode([Tab].self, forKey: .tabs)
         let index = try values.decode(Int.self, forKey: .activeIndex)
         let active = stored.indices.contains(index) ? stored[index].id : nil
-        let valid = stored.filter { $0.place.path.hasPrefix("/") }
+        var valid = stored.filter { $0.place.path.hasPrefix("/") }
+        for index in valid.indices where valid[index].split?.second.path.hasPrefix("/") == false {
+            valid[index].split = nil
+        }
         self.init(tabs: valid, activeIndex: valid.firstIndex { $0.id == active } ?? index)
     }
 
@@ -130,6 +172,10 @@ public struct TabModel: Codable, Equatable, Sendable {
     /// Keeps a tab's place up to date.
     public mutating func setPlace(_ place: WindowState, _ id: UUID) {
         if let index = index(of: id) { tabs[index].place = place }
+    }
+
+    public mutating func setSplit(_ split: SplitState?, _ id: UUID) {
+        if let index = index(of: id) { tabs[index].split = split }
     }
 
     // MARK: - Switching

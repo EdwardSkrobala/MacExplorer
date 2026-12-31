@@ -12,7 +12,7 @@ struct KeySender {
         "1": 18, "2": 19, "3": 20, "4": 21, "6": 22, "5": 23, "9": 25, "7": 26, "8": 28, "0": 29,
         "]": 30, "[": 33, "=": 24, "-": 27, "'": 39, ";": 41, "\\": 42, ",": 43, "/": 44, ".": 47, "`": 50,
         "return": 36, "tab": 48, "space": 49, "delete": 51, "escape": 53,
-        "left": 123, "right": 124, "down": 125, "up": 126, "f2": 120, "f5": 96,
+        "left": 123, "right": 124, "down": 125, "up": 126, "f2": 120, "f5": 96, "f6": 97,
     ]
 
     /// Characters typed as Shift plus another key.
@@ -33,7 +33,7 @@ struct KeySender {
         }
         // Hardware sets these on arrow and function keys.
         if ["left", "right", "up", "down"].contains(key) { flags.formUnion([.maskNumericPad, .maskSecondaryFn]) }
-        if ["f2", "f5"].contains(key) { flags.insert(.maskSecondaryFn) }
+        if ["f2", "f5", "f6"].contains(key) { flags.insert(.maskSecondaryFn) }
         try post(code: code, flags: flags, text: nil)
     }
 
