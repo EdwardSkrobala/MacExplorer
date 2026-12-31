@@ -38,6 +38,18 @@ import Testing
         #expect(changes == 2)
     }
 
+    /// A paste moves only the very files that were cut, not whatever it has read.
+    @Test func filesWrittenByAnotherAreNotTheCutOnes() {
+        let clipboard = controller()
+        defer { clipboard.pasteboard.releaseGlobally() }
+        clipboard.cut([urls[0]])
+        #expect(clipboard.cutMatches([urls[0]]))
+        #expect(!clipboard.cutMatches([urls[1]]))
+        clipboard.pasteboard.clearContents()
+        clipboard.pasteboard.writeObjects([PasteboardController.item(for: urls[1])])
+        #expect(!(clipboard.isCutPending && clipboard.cutMatches(clipboard.fileURLs)))
+    }
+
     @Test func copyingEndsACut() {
         let clipboard = controller()
         defer { clipboard.pasteboard.releaseGlobally() }

@@ -178,7 +178,7 @@ struct SafetyCarryOverTests {
 
     enum Recorded: CaseIterable { case created, moved, renamed, trashed }
 
-    @Test(arguments: Recorded.allCases)
+    @Test(arguments: [Recorded.created, .trashed])
     func undoRefusesAnotherItemOfTheSameName(_ kind: Recorded) async throws {
         defer { tmp.remove() }
         let journal = UndoJournal()
@@ -207,6 +207,82 @@ struct SafetyCarryOverTests {
         #expect(result?.errors.first?.message.contains("replaced by another item") == true)
         #expect(subject.text == "other")
         if kind == .trashed { try? FileManager.default.removeItem(at: subject) }
+    }
+
+    /// As an app's atomic save does it: a new file renamed over the old one.
+    private func saveAnew(_ url: URL, _ text: String) throws {
+        let new = try file("save-\(UUID().uuidString)", text)
+        #expect(rename(new.plainPath, url.plainPath) == 0)
+    }
+
+    @Test(arguments: [Recorded.renamed, .moved])
+    func undoTakesBackAFileSavedAnew(_ kind: Recorded) async throws {
+        defer { tmp.remove() }
+        let journal = UndoJournal()
+        let queue = FileOperationQueue()
+        let a = try file("from/a", "original")
+        try dir("to")
+        let subject = kind == .renamed ? at("from/b") : at("to/a")
+        _ = await perform(kind == .renamed ? .rename(a, to: "b") : .move([a], to: at("to")), in: journal, on: queue)
+        try saveAnew(subject, "saved")
+
+        let result = await journal.undo(using: queue)
+
+        #expect(result?.errors.count == 0)
+        #expect(a.text == "saved")
+        #expect(!subject.exists)
+    }
+
+    @Test(arguments: [false, true])
+    func undoRefusesAFolderWhereTheItemWas(wasFolder: Bool) async throws {
+        defer { tmp.remove() }
+        let journal = UndoJournal()
+        let queue = FileOperationQueue()
+        let a = wasFolder ? try dir("from/a") : try file("from/a")
+        _ = await perform(.rename(a, to: "b"), in: journal, on: queue)
+        // Made while the first still exists, so that it cannot get the same inode.
+        try file("other/inner", "other")
+        try FileManager.default.moveItem(at: at("from/b"), to: at("aside"))
+        try FileManager.default.moveItem(at: at("other"), to: at("from/b"))
+
+        let result = await journal.undo(using: queue)
+
+        #expect(result?.errors.first?.message.contains("replaced by another item") == true)
+        #expect(at("from/b/inner").text == "other")
+        #expect(!at("from/a").exists)
+    }
+
+    @Test func undoOfACopyKeepsAFileSavedAnew() async throws {
+        defer { tmp.remove() }
+        let journal = UndoJournal()
+        let queue = FileOperationQueue()
+        let a = try file("from/a-\(tag)", "original")
+        try dir("to")
+        let done = await perform(.copy([a], to: at("to")), in: journal, on: queue)
+        defer { done.removeTrashed() }
+        try saveAnew(at("to/a-\(tag)"), "saved")
+
+        let result = await journal.undo(using: queue)
+        defer { result?.removeTrashed() }
+
+        #expect(result?.errors.count == 1)
+        #expect(at("to/a-\(tag)").text == "saved")
+    }
+
+    @Test func undoOfABatchRenameTakesBackAllWithOneSavedAnew() async throws {
+        defer { tmp.remove() }
+        let journal = UndoJournal()
+        let queue = FileOperationQueue()
+        let a = try file("from/a", "a")
+        let b = try file("from/b", "b")
+        _ = await perform(.batchRename([(a, "c"), (b, "d")]), in: journal, on: queue)
+        try saveAnew(at("from/c"), "saved")
+
+        let result = await journal.undo(using: queue)
+
+        #expect(result?.errors.count == 0)
+        #expect(a.text == "saved")
+        #expect(b.text == "b")
     }
 
     @Test func olderGroupsSurviveAFolderMadeAgain() async throws {

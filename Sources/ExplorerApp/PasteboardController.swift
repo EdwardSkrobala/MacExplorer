@@ -41,6 +41,11 @@ import ExplorerCore
         return pendingCut != nil
     }
 
+    /// True if `urls` are the files that were cut.
+    func cutMatches(_ urls: [URL]) -> Bool {
+        pendingCut?.paths == Set(urls.map(\.path))
+    }
+
     /// Whether to draw the item as cut. Looks only at what is already known.
     func isCut(_ url: URL) -> Bool {
         pendingCut?.paths.contains(url.path) == true

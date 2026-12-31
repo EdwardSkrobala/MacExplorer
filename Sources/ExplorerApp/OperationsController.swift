@@ -126,8 +126,9 @@ import ExplorerCore
     /// moved, as is anything with `move`; the rest is copied.
     func paste(_ target: OperationsTarget, into folder: URL? = nil, move: Bool = false) {
         guard target.table.isListingCurrent else { return }
-        let isMove = clipboard.isCutPending || move
+        // The files are read first: should another app write in between, they are not the cut ones.
         let urls = clipboard.fileURLs
+        let isMove = move || (clipboard.isCutPending && clipboard.cutMatches(urls))
         guard !urls.isEmpty else { return }
         let current = target.state.history.current
         let destination = folder ?? PasteboardController.destination(

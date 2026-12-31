@@ -9,6 +9,10 @@ final class AddressBarView: NSView, NSTextFieldDelegate {
     /// Files have been dropped on a breadcrumb.
     var onDrop: ((FileDrop.Plan) -> Void)?
     private let spring = SpringLoader()
+    /// The drag that has sprung a segment open. The bar is laid out again after that, so what is
+    /// under a resting pointer is no longer what was aimed at: for the rest of that drag the
+    /// segments neither open nor take the drop.
+    private var sprungDrag: Int?
     var onOpenTerminal: ((URL) -> Void)?
     var onCopyPath: ((URL) -> Void)?
     /// Edit mode ended and focus should go back to the folder's contents.
@@ -183,6 +187,8 @@ final class AddressBarView: NSView, NSTextFieldDelegate {
     // MARK: - Breadcrumbs
 
     private func rebuild(_ segments: [PathSegment]) {
+        // A timer armed for a button that is being removed must not fire.
+        spring.cancel()
         self.segments = segments
         for crumb in crumbs {
             crumb.name.removeFromSuperview()
@@ -261,14 +267,22 @@ final class AddressBarView: NSView, NSTextFieldDelegate {
     private func takeDrops(_ button: BreadcrumbSegmentButton, into folder: URL) {
         button.registerForDraggedTypes([.fileURL])
         button.dragOver = { [weak self] info in
-            self?.spring.hover(folder, dragging: info) { self?.onNavigate?($0) }
+            guard let self else { return [] }
+            let drag = info.draggingSequenceNumber
+            guard drag != sprungDrag else { return [] }
+            spring.hover(folder, dragging: info) { [weak self] in
+                self?.sprungDrag = drag
+                self?.onNavigate?($0)
+            }
             return FileDrop.plan(info, into: folder)?.drag ?? []
         }
         button.dragLeft = { [spring] in spring.cancel() }
         button.dropped = { [weak self] info in
-            self?.spring.cancel()
-            guard let plan = FileDrop.plan(info, into: folder) else { return false }
-            self?.onDrop?(plan)
+            guard let self else { return false }
+            spring.cancel()
+            guard info.draggingSequenceNumber != sprungDrag,
+                  let plan = FileDrop.plan(info, into: folder) else { return false }
+            onDrop?(plan)
             return true
         }
     }

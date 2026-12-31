@@ -197,7 +197,9 @@ final class FileOperationEngine {
                 skip(rename.path, "\u{201C}\(FS.name(rename.path))\u{201D} is no longer there.")
                 return false
             }
-            if let expected = identities[rename.path], expected != found {
+            // All of these are renames back, which a plain file saved anew still takes.
+            if let expected = identities[rename.path], expected != found,
+               !(expected.isRegularFile && found.isRegularFile && expected.device == found.device) {
                 skip(rename.path, Self.replacedMessage(rename.path))
                 return false
             }
@@ -245,7 +247,7 @@ final class FileOperationEngine {
         if let identity, let url = step.actsOn {
             let path = FS.path(url)
             let same: Void? = try await attempt(path) {
-                if let found = FileIdentity(at: path), found != identity {
+                if let found = FileIdentity(at: path), !identity.stillStands(for: step, found: found) {
                     throw FS.Failure(Self.replacedMessage(path))
                 }
             }

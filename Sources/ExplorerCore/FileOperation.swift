@@ -82,10 +82,24 @@ public struct FolderAttributes: Sendable, Equatable {
 struct FileIdentity: Sendable, Equatable {
     let device: dev_t
     let inode: ino_t
+    let isRegularFile: Bool
 
     init(_ info: stat) {
         device = info.st_dev
         inode = info.st_ino
+        isRegularFile = info.st_mode & S_IFMT == S_IFREG
+    }
+
+    static func == (a: Self, b: Self) -> Bool { a.device == b.device && a.inode == b.inode }
+
+    /// A program that saves a file by writing a new one in its place leaves another inode under the
+    /// same name. For a step that only gives the item its old name or place back, that is the item.
+    func stillStands(for step: UndoStep, found: FileIdentity) -> Bool {
+        if self == found { return true }
+        switch step {
+        case .renameBack, .moveBack: return isRegularFile && found.isRegularFile && device == found.device
+        case .trashCreated, .restoreFromTrash, .recreateFolder: return false
+        }
     }
 
     /// Nil if there is nothing at `path`.

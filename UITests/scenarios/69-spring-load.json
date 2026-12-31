@@ -7,7 +7,7 @@
     {"assertValue": {"id": "addressBar", "equals": "$BUILD/opsfixtures/mxops-folder"}},
     {"assertRow": {"id": "fileTable", "title": "mxops-alpha.txt"}},
     {"shell": "cd \"$BUILD/opsfixtures\" && test \"$(cat mxops-folder/mxops-alpha.txt)\" = alpha && test ! -e mxops-alpha.txt"},
-    {"drag": {"from": {"id": "fileTable", "row": "inside.txt"}, "via": {"id": "breadcrumbSegment-$OPSSEGMENT"}, "holdMs": 900, "to": {"id": "fileTable"}}},
+    {"drag": {"from": {"id": "fileTable", "row": "inside.txt"}, "via": {"id": "breadcrumbSegment-$OPSSEGMENT"}, "holdMs": 2500, "to": {"id": "fileTable"}}},
     {"assertValue": {"id": "addressBar", "equals": "$BUILD/opsfixtures"}},
     {"assertRow": {"id": "fileTable", "title": "inside.txt"}},
     {"shell": "cd \"$BUILD/opsfixtures\" && test \"$(cat inside.txt)\" = inside && test ! -e mxops-folder/inside.txt"}
