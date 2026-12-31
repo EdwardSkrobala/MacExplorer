@@ -150,6 +150,19 @@ import ExplorerCore
         }
     }
 
+    func drop(_ plan: FileDrop.Plan, _ target: OperationsTarget) {
+        let ticket = target.table.selectionTicket
+        Task {
+            let result = await perform(
+                plan.operation == .move ? .move(plan.sources, to: plan.folder) : .copy(plan.sources, to: plan.folder),
+                in: target
+            )
+            if plan.folder.lexicalPath == target.state.history.current.lexicalPath {
+                target.table.selectWhenListed(result.created, ticket: ticket)
+            }
+        }
+    }
+
     func newFolder(_ target: OperationsTarget) {
         create(.createFolder(in: target.state.history.current, name: nil), in: target)
     }

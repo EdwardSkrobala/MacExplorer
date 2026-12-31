@@ -34,6 +34,21 @@ private final class SidebarNode: NSObject {
     }
 }
 
+/// Says when a drag leaves it.
+private final class DropOutlineView: NSOutlineView {
+    var onDragLeft: () -> Void = {}
+
+    override func draggingExited(_ sender: (any NSDraggingInfo)?) {
+        onDragLeft()
+        super.draggingExited(sender)
+    }
+
+    override func draggingEnded(_ sender: any NSDraggingInfo) {
+        onDragLeft()
+        super.draggingEnded(sender)
+    }
+}
+
 /// The source list of favorites, iCloud Drive and volumes.
 @MainActor final class SidebarViewController: NSViewController {
     var onSelect: ((URL) -> Void)?
@@ -46,7 +61,10 @@ private final class SidebarNode: NSObject {
     private static let pinnedType = NSPasteboard.PasteboardType("explorer.sidebar.pinned")
     private static let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "Explorer", category: "sidebar")
 
-    private let outline = NSOutlineView()
+    private let outline = DropOutlineView()
+    /// Files have been dropped on one of the folders.
+    var onDrop: (FileDrop.Plan) -> Void = { _ in }
+    private let spring = SpringLoader()
     private let volumes = VolumeMonitor()
     /// Follows the folders that pins are in.
     private let pinWatcher = FolderSetWatcher()
@@ -103,6 +121,7 @@ private final class SidebarNode: NSObject {
         outline.delegate = self
         outline.target = self
         outline.action = #selector(rowClicked)
+        outline.onDragLeft = { [spring] in spring.cancel() }
         outline.registerForDraggedTypes([.fileURL, Self.pinnedType])
         outline.setDraggingSourceOperationMask(.move, forLocal: true)
         outline.setDraggingSourceOperationMask([], forLocal: false)
@@ -336,6 +355,13 @@ private final class SidebarNode: NSObject {
         return urls?.filter(\.hasDirectoryPath) ?? []
     }
 
+    /// The folder of the row a file drag is on, rather than between rows.
+    private func dropFolder(_ info: any NSDraggingInfo, item: Any?, index: Int) -> URL? {
+        guard draggedPin(info) == nil, index == NSOutlineViewDropOnItemIndex,
+              let entry = (item as? SidebarNode)?.item, entry.isAvailable else { return nil }
+        return entry.url
+    }
+
     private func draggedPin(_ info: any NSDraggingInfo) -> URL? {
         info.draggingPasteboard.string(forType: Self.pinnedType).flatMap(URL.init(string:))
     }
@@ -417,11 +443,15 @@ extension SidebarViewController: NSOutlineViewDataSource, NSOutlineViewDelegate 
         selectCurrent()
     }
 
-    /// Drops go between the pinned folders, or at the end of Favorites.
+    /// Files dropped on a folder go into it. Folders dropped between rows, or on the Favorites
+    /// header, are pinned there.
     func outlineView(
         _ outlineView: NSOutlineView, validateDrop info: any NSDraggingInfo,
         proposedItem item: Any?, proposedChildIndex index: Int
     ) -> NSDragOperation {
+        let folder = dropFolder(info, item: item, index: index)
+        spring.hover(folder, dragging: info) { [weak self] in self?.onSelect?($0) }
+        if let folder { return FileDrop.plan(info, into: folder)?.drag ?? [] }
         guard isLoaded, let target = item as? SidebarNode, target.section == Self.favorites,
               let favorites = sections.first(where: { $0.section == Self.favorites })
         else { return [] }
@@ -430,7 +460,7 @@ extension SidebarViewController: NSOutlineViewDataSource, NSOutlineViewDelegate 
 
         let count = favorites.children.count
         let firstPinned = favorites.children.firstIndex { $0.item?.kind == .pinned } ?? count
-        // Onto a row means in front of it; onto the header means at the end.
+        // Between rows means there; onto the header means at the end.
         let proposed = target.item != nil
             ? favorites.children.firstIndex(of: target) ?? count
             : index == NSOutlineViewDropOnItemIndex ? count : index
@@ -443,6 +473,12 @@ extension SidebarViewController: NSOutlineViewDataSource, NSOutlineViewDelegate 
     func outlineView(
         _ outlineView: NSOutlineView, acceptDrop info: any NSDraggingInfo, item: Any?, childIndex index: Int
     ) -> Bool {
+        spring.cancel()
+        if let folder = dropFolder(info, item: item, index: index) {
+            guard let plan = FileDrop.plan(info, into: folder) else { return false }
+            onDrop(plan)
+            return true
+        }
         guard let favorites = item as? SidebarNode, index >= 0 else { return false }
         let before = favorites.children.dropFirst(index).compactMap(\.item).first { $0.kind == .pinned }?.url
         if let moved = draggedPin(info) {

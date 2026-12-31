@@ -1,0 +1,17 @@
+{
+  "name": "drag-internal",
+  "open": "$BUILD/opsfixtures",
+  "steps": [
+    {"assertRowCount": {"id": "fileTable", "equals": 4}},
+    {"drag": {"from": {"id": "fileTable", "row": "mxops-alpha.txt"}, "to": {"id": "fileTable", "row": "mxops-folder"}}},
+    {"assertNoRow": {"id": "fileTable", "title": "mxops-alpha.txt"}},
+    {"shell": "cd \"$BUILD/opsfixtures\" && test \"$(cat mxops-folder/mxops-alpha.txt)\" = alpha && test ! -e mxops-alpha.txt"},
+    {"key": "z", "mods": ["command"]},
+    {"assertRow": {"id": "fileTable", "title": "mxops-alpha.txt"}},
+    {"drag": {"from": {"id": "fileTable", "row": "mxops-folder"}, "to": {"id": "fileTable", "row": "mxops-folder"}}},
+    {"assertRowCount": {"id": "fileTable", "equals": 4}},
+    {"drag": {"from": {"id": "fileTable", "row": "mxops-beta.txt"}, "to": {"id": "fileTable"}}},
+    {"assertRowCount": {"id": "fileTable", "equals": 4}},
+    {"shell": "cd \"$BUILD/opsfixtures\" && test -f mxops-beta.txt && test -f mxops-folder/inside.txt && test ! -e mxops-folder/mxops-folder"}
+  ]
+}

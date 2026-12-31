@@ -13,16 +13,29 @@ enum MouseSender {
         }
     }
 
-    static func drag(from start: CGPoint, to end: CGPoint) throws {
+    /// With `via`, the drag first rests there for `holdMs`, long enough to spring a folder open.
+    static func drag(from start: CGPoint, via: CGPoint? = nil, holdMs: Int = 0, to end: CGPoint) throws {
         try restoringPointer {
             try post(.mouseMoved, start)
             try post(.leftMouseDown, start)
             usleep(150_000)
-            for step in 1...30 {
-                let part = CGFloat(step) / 30
-                try post(.leftMouseDragged, CGPoint(
-                    x: start.x + (end.x - start.x) * part, y: start.y + (end.y - start.y) * part
-                ))
+            func glide(_ from: CGPoint, _ to: CGPoint) throws {
+                for step in 1...30 {
+                    let part = CGFloat(step) / 30
+                    try post(.leftMouseDragged, CGPoint(
+                        x: from.x + (to.x - from.x) * part, y: from.y + (to.y - from.y) * part
+                    ))
+                }
+            }
+            if let via {
+                try glide(start, via)
+                for step in 0..<(holdMs / 100) {
+                    try post(.leftMouseDragged, CGPoint(x: via.x + CGFloat(step % 2), y: via.y))
+                    usleep(100_000)
+                }
+                try glide(via, end)
+            } else {
+                try glide(start, end)
             }
             // The destination has to have seen the pointer before the drop.
             try post(.leftMouseDragged, CGPoint(x: end.x + 1, y: end.y))

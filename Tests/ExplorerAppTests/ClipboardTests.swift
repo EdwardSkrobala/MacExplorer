@@ -1,5 +1,5 @@
 import AppKit
-import ExplorerCore
+@testable import ExplorerCore
 import Testing
 @testable import ExplorerApp
 
@@ -87,6 +87,36 @@ import Testing
             conflicts: { _ in (.skip, false) }, errors: { _ in (.cancel, false) }, started: { _ in }
         )
         #expect(result.created.map(\.lastPathComponent) == ["a - Copy.txt"])
+    }
+
+    /// Cut and pasted as ⌘V does it, with a folder standing in for the home folder.
+    @Test func cutAndPasteOfAHomeFolderMovesNothing() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(
+            path: "mx-home-\(UUID().uuidString)", directoryHint: .isDirectory
+        )
+        let home = root.appending(path: "home", directoryHint: .isDirectory)
+        let documents = home.appending(path: "Documents", directoryHint: .isDirectory)
+        let destination = root.appending(path: "to", directoryHint: .isDirectory)
+        for folder in [documents, destination] {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+        defer { try? FileManager.default.removeItem(at: root) }
+        let kept = documents.appending(path: "kept.txt")
+        try Data("kept".utf8).write(to: kept)
+
+        let clipboard = controller()
+        defer { clipboard.pasteboard.releaseGlobally() }
+        clipboard.cut([documents])
+        #expect(clipboard.isCutPending)
+        let result = await UndoJournal().perform(
+            .move(clipboard.fileURLs, to: destination),
+            using: FileOperationQueue(allowClone: true, hooks: EngineHooks(home: home.lexicalPath)),
+            conflicts: { _ in (.skip, false) }, errors: { _ in (.skip, false) }, started: { _ in }
+        )
+        #expect(result.errors.count == 1)
+        #expect(result.created.isEmpty)
+        #expect(FileManager.default.fileExists(atPath: kept.path))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: destination.path).isEmpty)
     }
 
     @Test func theTerminalIsTheChosenOneOrElseTerminal() {

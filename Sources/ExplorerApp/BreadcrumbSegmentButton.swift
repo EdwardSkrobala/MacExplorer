@@ -32,6 +32,34 @@ final class BreadcrumbSegmentButton: NSButton {
         fatalError("init(coder:) is not supported")
     }
 
+    // MARK: - Dropping files
+
+    /// What a drag over the button would do; set for the buttons that take drops.
+    var dragOver: ((any NSDraggingInfo) -> NSDragOperation)?
+    var dragLeft: (() -> Void)?
+    var dropped: ((any NSDraggingInfo) -> Bool)?
+
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        draggingUpdated(sender)
+    }
+
+    override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        let operation = dragOver?(sender) ?? []
+        isHovered = !operation.isEmpty
+        return operation
+    }
+
+    override func draggingExited(_ sender: (any NSDraggingInfo)?) {
+        isHovered = false
+        dragLeft?()
+    }
+
+    override func draggingEnded(_ sender: any NSDraggingInfo) { draggingExited(sender) }
+
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        dropped?(sender) ?? false
+    }
+
     private func setUp(identifier: String) {
         isBordered = false
         setAccessibilityIdentifier(identifier)

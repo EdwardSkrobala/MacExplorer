@@ -22,7 +22,7 @@ enum StepAction {
     case shell(String)
     case mouseClick(Target)
     case rightClick(Target)
-    case drag(from: Target, to: Target)
+    case drag(from: Target, to: Target, via: Target?, holdMs: Int)
     case chooseMenuItem(String)
     case menuBar([String])
     case assertQuit(Bool)
@@ -38,11 +38,11 @@ enum StepAction {
     case relaunch
     case assertTopRow(id: String, equals: String)
     case contextMenu(Target, path: [String])
-    case finder(action: FinderAction, path: String, names: [String])
+    case finder(action: FinderAction, path: String, names: [String], target: Target?)
 }
 
 enum FinderAction: String {
-    case open, select, copy, paste, assertSelection, close
+    case open, select, copy, paste, assertSelection, close, dragIn, dragOut
 }
 
 /// Where the mouse goes: an element, one of a table's rows, or one of its column headers.
@@ -124,7 +124,10 @@ struct Step {
         case "rightClick": action = .rightClick(try Target(json: value))
         case "drag":
             let ends = value as? [String: Any]
-            action = .drag(from: try Target(json: ends?["from"]), to: try Target(json: ends?["to"]))
+            action = .drag(
+                from: try Target(json: ends?["from"]), to: try Target(json: ends?["to"]),
+                via: try ends?["via"].map { try Target(json: $0) }, holdMs: ends?["holdMs"] as? Int ?? 1500
+            )
         // A right-click, then the item at these titles down the menu.
         case "contextMenu": action = .contextMenu(try Target(json: value), path: try field("item"))
         case "finder":
@@ -132,7 +135,8 @@ struct Step {
                 throw ScenarioError("finder does not know this \"do\"")
             }
             action = .finder(
-                action: chosen, path: try field("path"), names: (value as? [String: Any])?["names"] as? [String] ?? []
+                action: chosen, path: try field("path"), names: (value as? [String: Any])?["names"] as? [String] ?? [],
+                target: try (value as? [String: Any])?["target"].map { try Target(json: $0) }
             )
         case "menuBar":
             guard let path = value as? [String], path.count > 1 else {

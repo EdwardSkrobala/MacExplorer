@@ -347,6 +347,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         NotificationCenter.default.addObserver(
             self, selector: #selector(refreshClipboard), name: NSApplication.didBecomeActiveNotification, object: nil
         )
+        let drop: (FileDrop.Plan) -> Void = { [weak self] plan in
+            self?.withTarget { self?.operations.drop(plan, $0) }
+        }
+        fileTable.onDrop = drop
+        sidebar.onDrop = drop
+        addressBar.onDrop = drop
         fileTable.onEscape = { [weak clipboard] in clipboard?.endCut() }
         fileTable.onCommand = { [weak self] in self?.run($0) }
         fileTable.canRun = { [weak self] in self?.isAvailable($0) ?? false }

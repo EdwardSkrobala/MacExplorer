@@ -312,8 +312,37 @@ struct Runner {
             guard let item, client.press(item) else { throw ScenarioError("cannot choose \(path)") }
             usleep(800_000)
             guard !client.hasOpenMenu else { throw ScenarioError("the menu is still open after \(path)") }
-        case .finder(let action, let path, let names):
+        case .finder(let action, let path, let names, let target):
             switch action {
+            case .dragIn, .dragOut:
+                guard let target else { throw ScenarioError("a finder drag needs a \"target\" in the app") }
+                let inApp = try point(of: target, timeoutMs: step.timeoutMs)
+                // The app on top, so that only the pressed Finder window comes forward.
+                _ = try finder.window(on: path)
+                try activate()
+                usleep(500_000)
+                if action == .dragIn {
+                    let file = try finder.point(of: names.first ?? "", in: path)
+                    try checkMouse(at: inApp)
+                    try finder.check(file, in: path)
+                    try MouseSender.drag(from: file, via: inApp, holdMs: 500, to: inApp)
+                } else {
+                    // Finder does not always take a synthetic drag's drop, so it is tried again
+                    // for as long as the dragged row is still there.
+                    for attempt in 1...5 {
+                        guard let from = try? point(of: target, timeoutMs: 500) else { break }
+                        try activate()
+                        usleep(500_000)
+                        let room = try finder.emptyPoint(in: path)
+                        // Both ends are checked: a drop anywhere else would move the file there.
+                        try checkMouse(at: from)
+                        try finder.check(room, in: path)
+                        if attempt > 1 { print("note: Finder did not take the drop, trying again") }
+                        try MouseSender.drag(from: from, via: CGPoint(x: room.x, y: room.y - 120), holdMs: 800, to: room)
+                        usleep(2_000_000)
+                    }
+                }
+                usleep(800_000)
             case .open: try finder.open(path)
             case .select: try finder.select(names, in: path)
             case .copy: try finder.press("c", in: path)
@@ -321,11 +350,13 @@ struct Runner {
             case .assertSelection: try finder.assertSelection(names, in: path)
             case .close: try finder.closeWindows()
             }
-        case .drag(let from, let to):
+        case .drag(let from, let to, let via, let holdMs):
             let start = try point(of: from, timeoutMs: step.timeoutMs)
             let end = try point(of: to, timeoutMs: step.timeoutMs)
+            let rest = try via.map { try point(of: $0, timeoutMs: step.timeoutMs) }
             try checkMouse(at: start, end)
-            try MouseSender.drag(from: start, to: end)
+            if let rest { try checkMouse(at: rest) }
+            try MouseSender.drag(from: start, via: rest, holdMs: holdMs, to: end)
             // The drop is animated, and the views it changes are read off the main thread.
             usleep(800_000)
         case .chooseMenuItem(let title):
@@ -438,6 +469,8 @@ func run(scenarioFile: URL, app: URL, fixtures: URL) -> Bool {
         let scenario = try Scenario.load(
             scenarioFile,
             variables: [
+                // The breadcrumb of build/opsfixtures.
+                "$OPSSEGMENT": String(fixtures.deletingLastPathComponent().pathComponents.count),
                 "$FIXTURES": fixtures.path, "$HOME": NSHomeDirectory(),
                 "$BUILD": fixtures.deletingLastPathComponent().path,
             ]

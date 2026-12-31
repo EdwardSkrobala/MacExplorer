@@ -77,12 +77,15 @@ import ExplorerCore
     /// One item per file. The pasteboard joins the items' names with newlines when read as text.
     private func write(_ urls: [URL]) {
         pasteboard.clearContents()
-        pasteboard.writeObjects(urls.map { url in
-            let item = NSPasteboardItem()
-            item.setString(url.absoluteString, forType: .fileURL)
-            item.setString(url.lastPathComponent, forType: .string)
-            return item
-        })
+        pasteboard.writeObjects(urls.map(Self.item))
+    }
+
+    /// What a copied or dragged file puts on a pasteboard.
+    static func item(for url: URL) -> NSPasteboardItem {
+        let item = NSPasteboardItem()
+        item.setString(url.absoluteString, forType: .fileURL)
+        item.setString(url.lastPathComponent, forType: .string)
+        return item
     }
 
     /// Where Paste puts things: the one folder the user has selected, else the current one. A folder

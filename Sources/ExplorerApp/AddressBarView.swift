@@ -6,6 +6,9 @@ final class AddressBarView: NSView, NSTextFieldDelegate {
     var onNavigate: ((URL) -> Void)?
     /// A file's path was entered.
     var onRevealFile: ((URL) -> Void)?
+    /// Files have been dropped on a breadcrumb.
+    var onDrop: ((FileDrop.Plan) -> Void)?
+    private let spring = SpringLoader()
     var onOpenTerminal: ((URL) -> Void)?
     var onCopyPath: ((URL) -> Void)?
     /// Edit mode ended and focus should go back to the folder's contents.
@@ -189,6 +192,7 @@ final class AddressBarView: NSView, NSTextFieldDelegate {
             let name = BreadcrumbSegmentButton(title: segment.title, identifier: "breadcrumbSegment-\(index)")
             name.action = #selector(openSegment)
             name.menu = segmentMenu(segment.url)
+            takeDrops(name, into: segment.url)
             let chevron = BreadcrumbSegmentButton(
                 symbol: "chevron.right", label: "Folders in \(segment.title)",
                 identifier: "breadcrumbChevron-\(index)"
@@ -252,6 +256,21 @@ final class AddressBarView: NSView, NSTextFieldDelegate {
         (isEditing ? NSColor.controlAccentColor : .separatorColor).setStroke()
         outline.lineWidth = isEditing ? 2 : 1
         outline.stroke()
+    }
+
+    private func takeDrops(_ button: BreadcrumbSegmentButton, into folder: URL) {
+        button.registerForDraggedTypes([.fileURL])
+        button.dragOver = { [weak self] info in
+            self?.spring.hover(folder, dragging: info) { self?.onNavigate?($0) }
+            return FileDrop.plan(info, into: folder)?.drag ?? []
+        }
+        button.dragLeft = { [spring] in spring.cancel() }
+        button.dropped = { [weak self] info in
+            self?.spring.cancel()
+            guard let plan = FileDrop.plan(info, into: folder) else { return false }
+            self?.onDrop?(plan)
+            return true
+        }
     }
 
     private func segmentMenu(_ url: URL) -> NSMenu {

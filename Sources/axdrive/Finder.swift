@@ -110,6 +110,55 @@ struct Finder {
         usleep(1_000_000)
     }
 
+    /// Puts the Finder window on `path` beside the app's, which ends at x = 1300, and returns it.
+    func window(on path: String) throws -> AXClient {
+        let pid = try front(path)
+        try script("""
+        tell application "Finder"
+            set current view of front Finder window to list view
+            set bounds of front Finder window to {1310, 120, 1725, 820}
+        end tell
+        """)
+        usleep(500_000)
+        return AXClient(pid: pid)
+    }
+
+    private func finderClient(_ path: String) throws -> (AXClient, pid_t) {
+        let shown = try script(
+            "tell application \"Finder\" to get POSIX path of (target of front Finder window as alias)"
+        )
+        guard try checked(shown) == checked(path),
+              let pid = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder")
+                  .first?.processIdentifier
+        else { throw ScenarioError("Finder's front window shows \(shown)") }
+        return (AXClient(pid: pid), pid)
+    }
+
+    /// Where the name `name` is in the window on `path`.
+    func point(of name: String, in path: String) throws -> CGPoint {
+        _ = try checked([name], in: checked(path))
+        guard let frame = try finderClient(path).0.frameInMainWindow(ofText: name) else {
+            throw ScenarioError("Finder shows no \"\(name)\"")
+        }
+        return CGPoint(x: frame.minX + min(12, frame.width / 2), y: frame.midY)
+    }
+
+    /// Room below the files of the window on `path`.
+    func emptyPoint(in path: String) throws -> CGPoint {
+        guard let frame = try finderClient(path).0.mainWindow() else { throw ScenarioError("Finder has no window") }
+        // Not at the screen's edge, where a drop is not taken.
+        let right = min(frame.maxX, CGDisplayBounds(CGMainDisplayID()).maxX)
+        return CGPoint(x: right - 150, y: frame.maxY - 80)
+    }
+
+    /// Fails unless the window on `path` is what a press at `point` would reach.
+    func check(_ point: CGPoint, in path: String) throws {
+        let (client, pid) = try finderClient(path)
+        guard AXClient.owner(at: point) == pid, client.mainWindow()?.contains(point) == true else {
+            throw ScenarioError("Finder's window is not on top at \(Int(point.x)),\(Int(point.y))")
+        }
+    }
+
     /// Closes every Finder window on the root or inside it.
     func closeWindows() throws {
         try script("""

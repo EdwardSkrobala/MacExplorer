@@ -1,0 +1,12 @@
+{
+  "name": "drag-to-finder",
+  "setup": ["mkdir -p \"$BUILD/opsfixtures/to-finder\""],
+  "open": "$BUILD/opsfixtures",
+  "steps": [
+    {"assertRowCount": {"id": "fileTable", "equals": 5}},
+    {"finder": {"do": "open", "path": "$BUILD/opsfixtures/to-finder"}},
+    {"finder": {"do": "dragOut", "path": "$BUILD/opsfixtures/to-finder", "target": {"id": "fileTable", "row": "mxops-gamma.txt"}}},
+    {"assertNoRow": {"id": "fileTable", "title": "mxops-gamma.txt"}, "timeoutMs": 8000},
+    {"shell": "cd \"$BUILD/opsfixtures\" && test \"$(cat to-finder/mxops-gamma.txt)\" = gamma"}
+  ]
+}
