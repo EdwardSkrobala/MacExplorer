@@ -1,0 +1,13 @@
+{
+  "name": "checkboxes",
+  "open": "$BUILD/opsfixtures",
+  "steps": [
+    {"menuBar": ["View", "Item Check Boxes"]},
+    {"click": "check-mxops-beta.txt"},
+    {"click": "check-mxops-gamma.txt"},
+    {"assertValue": {"id": "statusSelection", "contains": "2 items selected"}},
+    {"screenshot": "checkboxes"},
+    {"mouseClick": {"id": "fileTable", "header": "☐"}},
+    {"assertValue": {"id": "statusSelection", "contains": "4 items selected"}}
+  ]
+}

@@ -190,8 +190,16 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
     private let icons = IconCache()
     /// False in UI tests, which neither read nor write the user's columns.
     private let persists: Bool
-    /// What is saved, so as to write only changes.
-    private var savedLayout: ColumnLayout?
+    private let views: FolderViews
+    /// True while a folder's view is being put on the table, which is no adjustment of it.
+    private var isApplyingView = false
+    private let details = RowDetails()
+    /// Set when the details of the listing shown have changed.
+    private var detailsChanged = false
+    private(set) var showsBadges = true
+    private(set) var showsCheckBoxes = false
+    private static let checkColumn = NSUserInterfaceItemIdentifier("check")
+    var calculatesSizes: Bool { details.calculatesSizes }
     /// True while something else, such as the address field, must not lose focus to a new listing.
     var holdsFocusElsewhere: () -> Bool = { false }
     /// Asks whether to open that many items, and calls `proceed` if so.
@@ -240,7 +248,25 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
     init(state: BrowserState, persists: Bool) {
         self.state = state
         self.persists = persists
+        views = FolderViews(persists: persists)
         super.init(nibName: nil, bundle: nil)
+        details.onChange = { [weak self] in
+            self?.detailsChanged = true
+            self?.update()
+        }
+        details.onBadge = { [weak self] in self?.redraw($0) }
+        state.onSameListing = { [weak self] in
+            guard let self else { return }
+            details.read(items)
+        }
+        state.folderSort = { [views] in views.view(for: $0)?.sort }
+        state.position = { [weak self] in self?.position }
+        if persists {
+            let defaults = UserDefaults.standard
+            details.calculatesSizes = defaults.bool(forKey: "calculateAllSizes")
+            showsBadges = defaults.object(forKey: "showProjectBadges") as? Bool ?? true
+            showsCheckBoxes = defaults.bool(forKey: "itemCheckBoxes")
+        }
     }
 
     @available(*, unavailable)
@@ -251,6 +277,8 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
     override func loadView() {
         view = NSView()
         makeTable()
+        if showsCheckBoxes { addCheckColumn() }
+        views.load { [weak self] in self?.applyView() }
 
         scroll.documentView = table
         scroll.editor = renameEditor.field
@@ -295,6 +323,7 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
         case .kind: "Kind"
         case .size: "Size"
         case .fileExtension: "Extension"
+        case .tags: "Tags"
         }
     }
 
@@ -316,9 +345,7 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
     }
 
     private func makeTable() {
-        let layout = persists ? ColumnLayout.saved() : .default
-        addColumns(layout)
-        savedLayout = layout
+        addColumns(views.defaultColumns)
         let menu = NSMenu()
         menu.autoenablesItems = false
         menu.delegate = self
@@ -409,6 +436,7 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
 
     private var columnLayout: ColumnLayout {
         let columns = table.tableColumns
+            .filter { $0.identifier != Self.checkColumn }
         return ColumnLayout(
             order: columns.map(\.identifier.rawValue),
             widths: Dictionary(uniqueKeysWithValues: columns.map { ($0.identifier.rawValue, Double($0.width)) }),
@@ -416,20 +444,189 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
         )
     }
 
-    private func saveColumns() {
-        guard persists else { return }
-        let layout = columnLayout
-        guard layout != savedLayout else { return }
-        savedLayout = layout
-        layout.save()
+    /// The user has changed the sort or the columns, which the folder keeps from now on.
+    private func viewAdjusted() {
+        guard !isApplyingView, let folder else { return }
+        views.remember(state.sort, columnLayout, for: folder)
     }
 
     func tableViewColumnDidMove(_ notification: Notification) {
-        saveColumns()
+        viewAdjusted()
     }
 
     func tableViewColumnDidResize(_ notification: Notification) {
-        saveColumns()
+        // Not when the name only follows the window.
+        if (table.headerView?.resizedColumn ?? -1) >= 0 { viewAdjusted() }
+    }
+
+    func tableView(_ tableView: NSTableView, shouldReorderColumn column: Int, toColumn target: Int) -> Bool {
+        guard showsCheckBoxes else { return true }
+        return column != 0 && target != 0
+    }
+
+    // MARK: - Folder views
+
+    /// Puts the view of the folder shown, or else the default one, on the table.
+    private func applyView() {
+        guard views.isReady, let folder else { return }
+        let view = views.view(for: folder)
+        let columns = view.map {
+            ColumnLayout(order: $0.columns.order, widths: $0.columns.widths, hidden: $0.columns.hidden).repaired()
+        } ?? views.defaultColumns
+        apply(columns, sort: view?.sort ?? state.defaultSort)
+    }
+
+    private func apply(_ layout: ColumnLayout, sort: FileSortDescriptor) {
+        isApplyingView = true
+        defer { isApplyingView = false }
+        state.sort = sort
+        table.sortDescriptors = [NSSortDescriptor(key: sort.key.rawValue, ascending: sort.ascending)]
+        var shown = columnLayout
+        var wanted = layout
+        // The name's width follows the window.
+        shown.widths["name"] = nil
+        wanted.widths["name"] = nil
+        guard shown != wanted else { return }
+        let first = showsCheckBoxes ? 1 : 0
+        for (index, id) in layout.order.enumerated() {
+            let from = table.column(withIdentifier: NSUserInterfaceItemIdentifier(id))
+            guard from >= 0 else { continue }
+            let column = table.tableColumns[from]
+            column.isHidden = layout.hidden.contains(id)
+            if id != SortKey.name.rawValue { column.width = layout.widths[id] ?? column.width }
+            if from != index + first { table.moveColumn(from, toColumn: index + first) }
+        }
+        table.sizeToFit()
+        redrawAll()
+    }
+
+    func applyViewToAll() {
+        state.defaultSort = state.sort
+        views.applyToAll(columnLayout)
+    }
+
+    func resetView() {
+        guard let folder else { return }
+        views.reset(folder)
+        applyView()
+    }
+
+    func saveViews() {
+        views.flush()
+    }
+
+    // MARK: - View options
+
+    func toggleSizes() {
+        details.calculatesSizes.toggle()
+        if persists { UserDefaults.standard.set(details.calculatesSizes, forKey: "calculateAllSizes") }
+        if details.calculatesSizes, state.isDetailed, isListingCurrent { details.read(state.items) }
+        detailsChanged = true
+        update()
+    }
+
+    /// The window is closing.
+    func stopReading() {
+        details.leave()
+    }
+
+    func forgetSizes() {
+        details.forgetSizes()
+    }
+
+    func toggleBadges() {
+        showsBadges.toggle()
+        if persists { UserDefaults.standard.set(showsBadges, forKey: "showProjectBadges") }
+        redrawAll()
+    }
+
+    func toggleCheckBoxes() {
+        showsCheckBoxes.toggle()
+        if persists { UserDefaults.standard.set(showsCheckBoxes, forKey: "itemCheckBoxes") }
+        if showsCheckBoxes {
+            addCheckColumn()
+        } else if let column = table.tableColumn(withIdentifier: Self.checkColumn) {
+            table.removeTableColumn(column)
+        }
+        table.sizeToFit()
+        redrawAll()
+    }
+
+    private func addCheckColumn() {
+        let column = NSTableColumn(identifier: Self.checkColumn)
+        column.width = 20
+        column.minWidth = 20
+        column.maxWidth = 20
+        column.resizingMask = []
+        column.title = "\u{2610}"
+        table.addTableColumn(column)
+        table.moveColumn(table.numberOfColumns - 1, toColumn: 0)
+    }
+
+    /// Ticked for what the user has selected, not for the row the app has.
+    private func isChecked(_ row: Int) -> Bool {
+        isSelectionUsers && table.selectedRowIndexes.contains(row)
+    }
+
+    private func showChecks() {
+        let column = table.column(withIdentifier: Self.checkColumn)
+        guard column >= 0 else { return }
+        table.enumerateAvailableRowViews { _, row in
+            (table.view(atColumn: column, row: row, makeIfNecessary: false) as? CheckCellView)?
+                .box.state = isChecked(row) ? .on : .off
+        }
+        let all = !items.isEmpty && isSelectionUsers && table.selectedRowIndexes.count == items.count
+        table.tableColumns[column].title = all ? "\u{2611}" : "\u{2610}"
+        table.headerView?.needsDisplay = true
+    }
+
+    private func check(_ sender: NSButton) {
+        let row = table.row(for: sender)
+        guard items.indices.contains(row), isListingCurrent else { return }
+        // A selection the app made is not added to: it was never ticked.
+        var rows = isSelectionUsers ? table.selectedRowIndexes : []
+        if sender.state == .on { rows.insert(row) } else { rows.remove(row) }
+        chose(rows)
+    }
+
+    func tableView(_ tableView: NSTableView, didClick tableColumn: NSTableColumn) {
+        guard tableColumn.identifier == Self.checkColumn, isListingCurrent else { return }
+        let all = isSelectionUsers && table.selectedRowIndexes.count == items.count
+        chose(all ? [] : IndexSet(items.indices))
+    }
+
+    /// A selection made by the user through a check box.
+    private func chose(_ rows: IndexSet) {
+        view.window?.makeFirstResponder(table)
+        let wasUpdating = isUpdating
+        isUpdating = true
+        table.selectRowIndexes(rows, byExtendingSelection: false)
+        isUpdating = wasUpdating
+        userSelected()
+        restoring = nil
+        isSelectionUsers = true
+        reportSelection()
+    }
+
+    // MARK: - Tags
+
+    /// The standard tags, then the others that items here have.
+    var tagChoices: [FileTag] {
+        let standard = Set(FileTag.standard.map(\.name))
+        var seen = standard
+        let others = details.tags.values.flatMap { $0 }.filter { seen.insert($0.name).inserted }
+        return FileTag.standard + others.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    private func redraw(_ url: URL) {
+        guard let row = row(of: url) else { return }
+        table.reloadData(forRowIndexes: [row], columnIndexes: IndexSet(table.tableColumns.indices))
+    }
+
+    private func redrawAll() {
+        table.reloadData(
+            forRowIndexes: IndexSet(items.indices), columnIndexes: IndexSet(table.tableColumns.indices)
+        )
     }
 
     /// The header's menu: the columns to show, and whether folders stay on top.
@@ -457,22 +654,30 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
     @objc private func toggleColumn(_ sender: NSMenuItem) {
         guard let column = sender.representedObject as? NSTableColumn else { return }
         column.isHidden.toggle()
+        // A sort by a column out of sight would not say what it is.
+        if column.isHidden, column.identifier.rawValue == state.sort.key.rawValue {
+            sort(by: FileSortDescriptor(key: .name, ascending: true, foldersFirst: state.sort.foldersFirst))
+        }
         // Cells are only made for shown columns.
-        table.reloadData(
-            forRowIndexes: IndexSet(items.indices), columnIndexes: IndexSet(table.tableColumns.indices)
-        )
-        saveColumns()
+        redrawAll()
+        viewAdjusted()
     }
 
     @objc private func toggleFoldersFirst() {
         state.sort.foldersFirst.toggle()
+        viewAdjusted()
     }
 
     /// Brings the table in line with `state`, keeping selection and scroll within a folder.
     func update() {
+        // Going elsewhere: nothing more is added up for here.
+        if folder != state.history.current { details.leave() }
         guard let listed = state.listedFolder else { return }
         // `state` also reports changes that leave the listing alone, such as leaving a folder.
-        guard listed != folder || state.revision != revision, !table.isTrackingClick else { return }
+        let isNewListing = listed != folder || state.revision != revision
+        guard isNewListing || detailsChanged, !table.isTrackingClick else { return }
+        detailsChanged = false
+        if isNewListing { details.relisted() }
         revision = state.revision
         table.cancelRenameClick()
         let isNewFolder = listed != folder
@@ -487,11 +692,23 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
             isRefreshing = false
             isUpdating = false
             reportSelection()
+            if isNewListing, state.isDetailed { details.read(state.items) }
         }
         let selected = Set(table.selectedRowIndexes.map { items[$0].url })
         let oldURLs = items.map(\.url)
-        items = state.items
         folder = listed
+        if isNewFolder {
+            details.leave()
+            applyView()
+            if let position = state.positionToRestore {
+                state.positionToRestore = nil
+                restoring = (
+                    listed.lexicalPath, position.selection.map(\.path),
+                    position.topRow.map { WindowState.Scroll(path: $0.path, offset: position.offset) }
+                )
+            }
+        }
+        items = details.decorate(state.items, by: state.sort)
 
         if !isNewFolder, oldURLs == items.map(\.url) {
             // Same rows in the same order, as when the metadata arrives: redraw in place.
@@ -546,6 +763,16 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
         return (selected, scrollPosition)
     }
 
+    /// The same, for the history; nil while the rows are not those of the folder we are in.
+    private var position: FolderPosition? {
+        guard folder == state.history.current, state.listingError == nil else { return nil }
+        let scroll = scrollPosition
+        return FolderPosition(
+            topRow: scroll.map { URL(filePath: $0.path) }, offset: scroll?.offset ?? 0,
+            selection: selectedItems.map(\.url)
+        )
+    }
+
     /// Where the visible rows start, below the header.
     private var visibleTop: CGFloat {
         scroll.contentView.bounds.minY + scroll.contentView.contentInsets.top
@@ -588,6 +815,7 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
     }
 
     private func reportSelection() {
+        showChecks()
         onSelectionChange?(table.selectedRowIndexes.filter(items.indices.contains).map { items[$0] })
     }
 
@@ -844,22 +1072,32 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
     func sort(by descriptor: FileSortDescriptor) {
         state.sort.foldersFirst = descriptor.foldersFirst
         table.sortDescriptors = [NSSortDescriptor(key: descriptor.key.rawValue, ascending: descriptor.ascending)]
+        viewAdjusted()
     }
 
     func tableView(_ tableView: NSTableView, sortDescriptorsDidChange oldDescriptors: [NSSortDescriptor]) {
-        guard let chosen = tableView.sortDescriptors.first, let key = chosen.key.flatMap(SortKey.init) else { return }
+        guard !isApplyingView, let chosen = tableView.sortDescriptors.first, let key = chosen.key.flatMap(SortKey.init) else { return }
         state.sort = FileSortDescriptor(key: key, ascending: chosen.ascending, foldersFirst: state.sort.foldersFirst)
+        viewAdjusted()
     }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        guard let identifier = tableColumn?.identifier, let key = SortKey(rawValue: identifier.rawValue) else {
-            return nil
-        }
-        let item = items[row]
+        guard let identifier = tableColumn?.identifier else { return nil }
         let reused = tableView.makeView(withIdentifier: identifier, owner: nil)
+        if identifier == Self.checkColumn {
+            let cell = reused as? CheckCellView ?? CheckCellView(identifier: identifier)
+            cell.onClick = { [weak self] in self?.check($0) }
+            cell.box.state = isChecked(row) ? .on : .off
+            cell.box.setAccessibilityIdentifier("check-\(items[row].name)")
+            return cell
+        }
+        guard let key = SortKey(rawValue: identifier.rawValue) else { return nil }
+        let item = items[row]
+        // Badges wait for the complete listing, so as not to hold up the first paint.
+        let badge = showsBadges && state.isDetailed && (key == .name || key == .kind) ? details.badge(for: item) : nil
         if key == .name {
             let cell = reused as? NameCellView ?? NameCellView(identifier: identifier)
-            cell.configure(item, icons: icons, isCut: isCut(item.url))
+            cell.configure(item, icons: icons, isCut: isCut(item.url), badge: badge)
             return cell
         }
         let cell = reused as? TextCellView ?? TextCellView(identifier: identifier)
@@ -869,11 +1107,13 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
         case .dateCreated: Formatters.date(item.dateCreated)
         case .dateAdded: Formatters.date(item.dateAdded)
         case .fileExtension: item.fileExtension
-        case .kind: item.kind
+        case .kind: badge?.kindText ?? item.kind
         case .size: Formatters.size(item)
+        case .tags: item.tagText
         case .name: item.name
         }
         cell.configure(text, dimmed: item.isHidden || isCut(item.url))
+        cell.textField?.setAccessibilityIdentifier("\(key.rawValue)-\(item.name)")
         return cell
     }
 

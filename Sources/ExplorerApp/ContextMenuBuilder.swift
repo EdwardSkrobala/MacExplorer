@@ -37,6 +37,8 @@ final class ActionMenuItem: NSMenuItem {
     var sort: () -> FileSortDescriptor
     var setSort: (FileSortDescriptor) -> Void
     var showsHidden: () -> Bool
+    var tagChoices: () -> [FileTag]
+    var toggleTag: (_ tag: FileTag, _ urls: [URL]) -> Void
 
     private func menu() -> NSMenu {
         let menu = NSMenu()
@@ -94,6 +96,7 @@ final class ActionMenuItem: NSMenuItem {
         pathname.keyEquivalentModifierMask = .option
         pathname.isAlternate = true
         menu.addItem(.separator())
+        submenu("Tags", tagMenu(for: items), to: menu)
         let share = NSSharingServicePicker(items: urls).standardShareMenuItem
         share.title = "Share"
         menu.addItem(share)
@@ -101,6 +104,18 @@ final class ActionMenuItem: NSMenuItem {
         command("Move to Trash", .moveToTrash, to: menu)
         command("Delete Permanently", .deletePermanently, to: menu)
         // AppKit appends Services itself, asking the table for the files.
+        return menu
+    }
+
+    private func tagMenu(for items: [FileItem]) -> NSMenu {
+        let menu = menu()
+        for tag in tagChoices() {
+            let item = add(tag.name, to: menu) { [toggleTag] in toggleTag(tag, items.map(\.url)) }
+            let has = items.count { $0.tags.contains { $0.name == tag.name } }
+            item.state = has == items.count ? .on : has > 0 ? .mixed : .off
+            item.image = NSImage(systemSymbolName: "circle.fill", accessibilityDescription: nil)?
+                .withSymbolConfiguration(.init(paletteColors: [tag.color == .none ? .systemGray : tag.color.nsColor]))
+        }
         return menu
     }
 

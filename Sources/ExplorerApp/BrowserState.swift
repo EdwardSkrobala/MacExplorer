@@ -17,11 +17,26 @@ import os
 
     var sort: FileSortDescriptor {
         didSet {
-            guard sort != oldValue else { return }
-            if persists { UserDefaults.standard.set(try? JSONEncoder().encode(sort), forKey: "sort") }
+            guard sort != oldValue, !isAdopting else { return }
             resort()
         }
     }
+
+    /// The sort of folders that have none of their own.
+    var defaultSort: FileSortDescriptor {
+        didSet {
+            if persists { UserDefaults.standard.set(try? JSONEncoder().encode(defaultSort), forKey: "sort") }
+        }
+    }
+    private var isAdopting = false
+
+    /// A folder's own sort, or nil; asked on going there, so that it is listed in that order.
+    var folderSort: ((URL) -> FileSortDescriptor?)?
+    /// Where the list of the folder shown is, to be found there again.
+    var position: (() -> FolderPosition?)?
+    /// Where to put the list of the folder gone to; the table takes it.
+    var positionToRestore: FolderPosition?
+    private var memory = PositionMemory()
 
     var showHidden: Bool {
         didSet {
@@ -32,6 +47,8 @@ import os
     }
 
     var onChange: (() -> Void)?
+    /// A change of the folder left its listing as it was, though tags may not be.
+    var onSameListing: (() -> Void)?
     /// A load's listing has just been published; `detailed` if it is the one with metadata.
     var onListed: ((_ detailed: Bool) -> Void)?
     /// A file to select in the folder that is already listed.
@@ -97,14 +114,16 @@ import os
         self.pacing = pacing
         self.makeWatcher = makeWatcher
         let saved = persists ? UserDefaults.standard.data(forKey: "sort") : nil
-        sort = saved.flatMap { try? JSONDecoder().decode(FileSortDescriptor.self, from: $0) } ?? .default
+        defaultSort = saved.flatMap { try? JSONDecoder().decode(FileSortDescriptor.self, from: $0) } ?? .default
+        sort = defaultSort
         showHidden = persists && UserDefaults.standard.bool(forKey: "showHidden")
     }
 
-    func navigate(to url: URL) { move { $0.visit(url) } }
-    func goBack() { move { _ = $0.goBack() } }
-    func goForward() { move { _ = $0.goForward() } }
-    func goUp() { move { _ = $0.goUp() } }
+    func navigate(to url: URL) { move { $0.visit(url, leaving: $1) } }
+    func goBack() { move { _ = $0.goBack(leaving: $1) } }
+    func goForward() { move { _ = $0.goForward(leaving: $1) } }
+    // Up selects the folder come from, rather than restoring.
+    func goUp() { move(restores: false) { _ = $0.goUp(leaving: $1) } }
 
     /// Follows a volume to its new mount point, in the history too.
     func relocate(from old: URL, to new: URL) {
@@ -130,6 +149,7 @@ import os
     func reveal(_ file: URL) {
         navigate(to: file.deletingLastPathComponent())
         selectionHint = file
+        positionToRestore = nil
         // Otherwise the listing is still to come, and selects it then.
         if listedFolder == history.current { onReveal?(file) }
     }
@@ -300,10 +320,18 @@ import os
         }
     }
 
-    private func move(_ change: (inout NavigationHistory) -> Void) {
+    private func move(restores: Bool = true, _ change: (inout NavigationHistory, FolderPosition?) -> Void) {
         let previous = history.current
-        change(&history)
+        let leaving = position?()
+        change(&history, leaving)
         guard history.current != previous else { return }
+        if let leaving { memory.remember(leaving, for: previous) }
+        positionToRestore = restores ? history.entryPosition ?? memory.position(for: history.current) : nil
+        if let folderSort {
+            isAdopting = true
+            sort = folderSort(history.current) ?? defaultSort
+            isAdopting = false
+        }
         selectionHint = previous
         onChange?()
         reload()
@@ -330,6 +358,7 @@ import os
         guard generation == self.generation else { return false }
         // Whole items, so that no change that would show is missed, and both are sorted alike.
         if skipsSame, folder == listedFolder, detailed == isDetailed, error == listingError, listed == items {
+            onSameListing?()
             return error == nil
         }
         listedFolder = folder

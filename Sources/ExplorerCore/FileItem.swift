@@ -13,8 +13,8 @@ public struct FileItem: Hashable, Sendable, Identifiable {
     public let isHidden: Bool
     public let isSymlink: Bool
     public let isBrokenSymlink: Bool
-    /// Nil for directories.
-    public let size: Int64?
+    /// Nil for directories, until one has been added up.
+    public var size: Int64?
     public let dateModified: Date?
     public let dateCreated: Date?
     /// When the item was put into its folder.
@@ -23,6 +23,8 @@ public struct FileItem: Hashable, Sendable, Identifiable {
     public let kind: String
     /// A Finder alias file, or a file with a custom icon: its icon is not its type's.
     public let hasOwnIcon: Bool
+    /// Empty in a listing; filled in once read.
+    public var tags: [FileTag] = []
 
     /// Of the display name, so empty if the name hides it. Stored: sorting compares it often.
     public let fileExtension: String

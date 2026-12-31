@@ -115,6 +115,14 @@ import ExplorerCore
         }
     }
 
+    /// Gives the tag to those without it, or takes it from all if all have it.
+    func toggleTag(_ tag: FileTag, on urls: [URL], _ target: OperationsTarget) {
+        Task {
+            let changes = await TagStore.changes(toggling: tag, on: urls)
+            if !changes.isEmpty { _ = await perform(.setTags(changes), in: target) }
+        }
+    }
+
     // MARK: - Clipboard
 
     func copy(_ target: OperationsTarget) {

@@ -206,6 +206,16 @@ import ExplorerCore
             action: #selector(BrowserWindowController.toggleSidebarPane), keyEquivalent: "s"
         )
         sidebar.keyEquivalentModifierMask = [.control, .command]
+        menu.addItem(.separator())
+        for (title, action) in [
+            ("Calculate All Sizes", #selector(BrowserWindowController.toggleAllSizes)),
+            ("Show Project Badges", #selector(BrowserWindowController.toggleProjectBadges)),
+            ("Item Check Boxes", #selector(BrowserWindowController.toggleItemCheckBoxes)),
+            ("Apply This View to All Folders", #selector(BrowserWindowController.applyViewToAllFolders)),
+            ("Reset This Folder\u{2019}s View", #selector(BrowserWindowController.resetFolderView)),
+        ] {
+            menu.addItem(withTitle: title, action: action, keyEquivalent: "")
+        }
         return menu
     }
 
