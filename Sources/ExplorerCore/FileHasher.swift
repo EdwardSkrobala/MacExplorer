@@ -14,17 +14,18 @@ public enum FileHasher {
     /// Lowercase hex digests for the requested algorithms.
     /// Reads in 1 MiB chunks, checks cancellation between chunks and throws
     /// `CancellationError`. `progress` receives the bytes read so far.
-    /// Refuses folders.
+    /// Refuses folders, and whatever else is not a regular file (a pipe would block the open for
+    /// ever, a device would never end). Follows symlinks: a link is hashed as its target.
     public static func hash(
         url: URL,
         algorithms: Set<HashAlgorithm>,
         progress: @Sendable (Int64) -> Void = { _ in }
     ) async throws -> [HashAlgorithm: String] {
-        var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: url.path(percentEncoded: false), isDirectory: &isDirectory) else {
+        var info = stat()
+        guard stat(url.path(percentEncoded: false), &info) == 0 else {
             throw CocoaError(.fileNoSuchFile)
         }
-        guard !isDirectory.boolValue else {
+        guard info.st_mode & S_IFMT == S_IFREG else {
             throw CocoaError(.fileReadUnsupportedScheme)
         }
 
@@ -38,13 +39,18 @@ public enum FileHasher {
         do {
             while true {
                 try Task.checkCancellation()
-                let chunk = try handle.read(upToCount: chunkSize) ?? Data()
-                if chunk.isEmpty { break }
-                sha256?.update(data: chunk)
-                sha512?.update(data: chunk)
-                md5?.update(data: chunk)
-                sha1?.update(data: chunk)
-                total += Int64(chunk.count)
+                // The bytes read are autoreleased, and nothing here suspends: without a pool
+                // per chunk the whole file would be held until the hash ends.
+                let count = try autoreleasepool {
+                    let chunk = try handle.read(upToCount: chunkSize) ?? Data()
+                    sha256?.update(data: chunk)
+                    sha512?.update(data: chunk)
+                    md5?.update(data: chunk)
+                    sha1?.update(data: chunk)
+                    return chunk.count
+                }
+                if count == 0 { break }
+                total += Int64(count)
                 progress(total)
             }
             try handle.close()

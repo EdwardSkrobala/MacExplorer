@@ -69,4 +69,55 @@ import Synchronization
             _ = try await FileHasher.hash(url: folder, algorithms: [.sha256])
         }
     }
+
+    /// Each chunk read is autoreleased: without a pool per chunk the whole file stays in memory.
+    @Test func memoryDoesNotGrowWithTheFile() async throws {
+        let tmp = try TempDir()
+        defer { tmp.remove() }
+        let file = try tmp.file("sparse")
+        let handle = try FileHandle(forWritingTo: file)
+        try handle.truncate(atOffset: 384 << 20)
+        try handle.close()
+
+        let before = footprint()
+        let peak = Mutex<Int64>(0)
+        _ = try await FileHasher.hash(url: file, algorithms: [.md5]) { bytes in
+            // Every 32 MiB is often enough.
+            if bytes % (32 << 20) == 0 { peak.withLock { $0 = max($0, footprint()) } }
+        }
+        #expect(peak.withLock { $0 } - before < 192 << 20)
+    }
+
+    /// A pipe would block the open for ever, so a writer comes by after a while to let it go.
+    @Test func fifoIsRefused() async throws {
+        let tmp = try TempDir()
+        defer { tmp.remove() }
+        let pipe = tmp.url.appending(path: "pipe")
+        let path = pipe.path(percentEncoded: false)
+        #expect(mkfifo(path, 0o600) == 0)
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.5) {
+            let writer = open(path, O_WRONLY | O_NONBLOCK)
+            if writer >= 0 { close(writer) }
+        }
+
+        await #expect(throws: CocoaError.self) {
+            _ = try await FileHasher.hash(url: pipe, algorithms: [.sha256])
+        }
+    }
+
+    @Test func deviceIsRefused() async {
+        await #expect(throws: CocoaError.self) {
+            _ = try await FileHasher.hash(url: URL(filePath: "/dev/null"), algorithms: [.sha256])
+        }
+    }
+}
+
+private func footprint() -> Int64 {
+    var info = rusage_info_v4()
+    _ = withUnsafeMutablePointer(to: &info) { pointer in
+        pointer.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) {
+            proc_pid_rusage(getpid(), RUSAGE_INFO_V4, $0)
+        }
+    }
+    return Int64(info.ri_phys_footprint)
 }
