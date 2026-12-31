@@ -5,6 +5,7 @@ public enum Command: String, Sendable, Codable, CaseIterable, CodingKeyRepresent
     case moveToTrash, deletePermanently, rename, newFolder, newTextDocument, duplicate, undo, redo
     case compress, extract, mergeInto
     case copy, cut, paste, pasteMove, invertSelection, openTerminal
+    case keepAwake
     // later milestones append cases; never reorder/rename (persisted)
 }
 
@@ -77,7 +78,7 @@ public struct KeyBindings: Sendable, Codable, Equatable {
         .invertSelection: [KeyChord(key: "i", modifiers: [.control, .command])],
         // Unbound, but listed, so that the defaults equal what decoding them gives.
         .newTextDocument: [], .compress: [], .extract: [], .mergeInto: [],
-        .openTerminal: [],
+        .openTerminal: [], .keepAwake: [],
     ])
 
     private init(chords: [Command: [KeyChord]]) {

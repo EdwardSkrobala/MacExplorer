@@ -1,0 +1,11 @@
+{
+  "name": "badges",
+  "setup": ["mkdir build/opsfixtures/mxops-folder/.git"],
+  "open": "$BUILD/opsfixtures",
+  "steps": [
+    {"assertValue": {"id": "kind-mxops-folder", "contains": "Git repository"}},
+    {"screenshot": "badges"},
+    {"menuBar": ["View", "Show Project Badges"]},
+    {"assertValue": {"id": "kind-mxops-folder", "equals": "Folder"}}
+  ]
+}

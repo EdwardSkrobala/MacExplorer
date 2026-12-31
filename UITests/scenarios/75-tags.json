@@ -1,0 +1,12 @@
+{
+  "name": "tags",
+  "open": "$BUILD/opsfixtures",
+  "steps": [
+    {"contextMenu": {"id": "fileTable", "row": "mxops-alpha.txt", "item": ["Tags", "Red"]}},
+    {"assertRow": {"id": "fileTable", "title": "mxops-alpha.txt", "help": "Tags: Red"}},
+    {"shell": "xattr -p com.apple.metadata:_kMDItemUserTags \"$BUILD/opsfixtures/mxops-alpha.txt\" >/dev/null"},
+    {"screenshot": "tags"},
+    {"key": "z", "mods": ["command"]},
+    {"shell": "sleep 0.5; ! xattr -p com.apple.metadata:_kMDItemUserTags \"$BUILD/opsfixtures/mxops-alpha.txt\""}
+  ]
+}

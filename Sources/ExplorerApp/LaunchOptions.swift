@@ -23,6 +23,10 @@ struct LaunchOptions {
     var terminalApp: String?
     var terminalRecord: URL?
 
+    /// `EXPLORER_POWER_RECORD=<file>`, in UI tests only: where the power assertions that would be
+    /// held are written.
+    var powerRecord: URL?
+
     static func parse(_ args: [String], env: [String: String]) -> LaunchOptions {
         var openPath: URL?
         if let flag = args.firstIndex(of: "--open"), flag + 1 < args.count {
@@ -38,6 +42,7 @@ struct LaunchOptions {
             options.terminalApp = env["EXPLORER_TERMINAL_APP"]
             options.terminalRecord = env["EXPLORER_TERMINAL_RECORD"].map { URL(filePath: $0) }
                 ?? FileManager.default.temporaryDirectory.appending(path: "MacExplorer-uitest-terminal.txt")
+            options.powerRecord = env["EXPLORER_POWER_RECORD"].map { URL(filePath: $0) }
             options.copyRate = env["EXPLORER_UI_COPY_RATE"].flatMap(Int.init)
             let temporary = FileManager.default.temporaryDirectory
                 .appending(path: "MacExplorer-uitest-templates", directoryHint: .isDirectory)

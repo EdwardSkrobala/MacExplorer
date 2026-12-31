@@ -1,0 +1,17 @@
+{
+  "name": "folder-view",
+  "open": "$FIXTURES",
+  "steps": [
+    {"assertColumns": {"id": "fileTable", "equals": ["Name", "Date Modified", "Kind", "Size"]}},
+    {"contextMenu": {"id": "fileTable", "header": "Name", "item": ["Kind"]}},
+    {"assertColumns": {"id": "fileTable", "equals": ["Name", "Date Modified", "Size"]}},
+    {"clickRow": {"id": "fileTable", "title": "Alpha"}},
+    {"key": "return"},
+    {"assertRowName": {"id": "fileTable", "index": 0, "equals": "Nested"}},
+    {"assertColumns": {"id": "fileTable", "equals": ["Name", "Date Modified", "Kind", "Size"]}},
+    {"key": "left", "mods": ["option"]},
+    {"assertColumns": {"id": "fileTable", "equals": ["Name", "Date Modified", "Size"]}},
+    {"menuBar": ["View", "Reset This Folder’s View"]},
+    {"assertColumns": {"id": "fileTable", "equals": ["Name", "Date Modified", "Kind", "Size"]}}
+  ]
+}

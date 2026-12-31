@@ -1,7 +1,7 @@
 import Foundation
 
 public enum SortKey: String, Sendable, Codable, CaseIterable {
-    case name, dateModified, kind, size, dateCreated, dateAdded, fileExtension
+    case name, dateModified, kind, size, dateCreated, dateAdded, fileExtension, tags
 }
 
 public struct FileSortDescriptor: Sendable, Codable, Equatable {
@@ -36,6 +36,7 @@ extension Array where Element == FileItem {
             case .dateCreated: compareValues(a.dateCreated, b.dateCreated)
             case .dateAdded: compareValues(a.dateAdded, b.dateAdded)
             case .fileExtension: a.fileExtension.localizedStandardCompare(b.fileExtension)
+            case .tags: a.tagText.localizedStandardCompare(b.tagText)
             }
             if order == .orderedSame { order = a.name.localizedStandardCompare(b.name) }
             // Display names can collide (hidden extensions); keep the order stable across listings.
@@ -46,6 +47,8 @@ extension Array where Element == FileItem {
 }
 
 extension FileItem {
+    public var tagText: String { tags.map(\.name).joined(separator: ", ") }
+
     /// Whether there is no value to sort by.
     fileprivate func lacks(_ key: SortKey) -> Bool {
         switch key {
@@ -55,6 +58,7 @@ extension FileItem {
         case .dateCreated: dateCreated == nil
         case .dateAdded: dateAdded == nil
         case .fileExtension: fileExtension.isEmpty
+        case .tags: tags.isEmpty
         }
     }
 }

@@ -1,0 +1,11 @@
+{
+  "name": "sizes",
+  "open": "$FIXTURES",
+  "steps": [
+    {"assertValue": {"id": "size-Alpha", "equals": "--"}},
+    {"menuBar": ["View", "Calculate All Sizes"]},
+    {"assertValue": {"id": "size-Alpha", "equals": "5 bytes"}},
+    {"assertValue": {"id": "size-Beta", "equals": "Zero bytes"}},
+    {"screenshot": "sizes"}
+  ]
+}

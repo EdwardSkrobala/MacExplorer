@@ -28,6 +28,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
     private let sizer = SelectionSizer()
     private let volumes = VolumeMonitor()
     private let operations: OperationsController
+    private let keepAwake: KeepAwake
     private let templates: TemplatesMenu?
     private let terminal: TerminalLauncher
     private var isShowingAlert = false
@@ -40,13 +41,15 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
 
     /// Starts in `open`, or else where the last run left off, or else at home.
     init(
-        open: URL?, persists: Bool, operations: OperationsController, saver: WindowStateSaver? = nil,
+        open: URL?, persists: Bool, operations: OperationsController, keepAwake: KeepAwake,
+        saver: WindowStateSaver? = nil,
         templates: TemplatesMenu? = nil, terminal: TerminalLauncher = TerminalLauncher()
     ) {
         self.templates = templates
         self.terminal = terminal
         self.saver = saver
         self.operations = operations
+        self.keepAwake = keepAwake
         let saved = saver?.load()
         var history = saved?.history ?? NavigationHistory(start: open ?? .homeDirectory)
         if let open { history.visit(open) }
@@ -155,6 +158,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
     /// Writes where we are now, without waiting.
     func saveState() {
         saver?.saveNow()
+        fileTable.saveViews()
     }
 
     /// The startup volume's name is read from disk, so it arrives after the window does.
@@ -229,6 +233,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
             .refresh: { [weak self] in
                 // What is deep inside a selected folder may have changed, so add it up again.
                 self?.sizer.forget()
+                self?.fileTable.forgetSizes()
                 self?.fileTable.willRefresh()
                 self?.state.reload()
                 self?.statusBar.refreshFreeSpace()
@@ -256,6 +261,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
             .pasteMove: { [weak self] in self?.withTarget { self?.operations.paste($0, move: true) } },
             .invertSelection: { [weak self] in self?.fileTable.invertSelection() },
             .openTerminal: { [weak self] in self?.openTerminalHere() },
+            .keepAwake: { [weak self] in self?.keepAwake.toggle() },
         ]
         dispatcher.isAvailable = { [weak self] in self?.isAvailable($0) ?? false }
         dispatcher.worksWhileTyping = { [weak self] command in
@@ -275,6 +281,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         }
     }
 
+    private func showKeepAwake() {
+        navBar.update(keepAwake)
+        statusBar.showAwake(keepAwake.isOn)
+    }
+
     // MARK: - File operations
 
     private var target: OperationsTarget? {
@@ -286,6 +297,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
     }
 
     private func setUpFileOperations() {
+        // The app's, not the window's: a new window shows it as it stands.
+        keepAwake.onChange = { [weak self] in self?.showKeepAwake() }
+        showKeepAwake()
         operations.onBusyChange = { [weak statusBar] in statusBar?.showWorking($0) }
         fileTable.onRename = { [weak self] url, typed in
             self?.withTarget { self?.operations.applyRename($0, of: url, to: typed) }
@@ -391,7 +405,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
             newMenu: { [weak self] in self?.templates?.contextMenu() ?? NSMenu() },
             sort: { [weak self] in self?.state.sort ?? FileSortDescriptor(key: .name, ascending: true, foldersFirst: true) },
             setSort: { [weak self] in self?.fileTable.sort(by: $0) },
-            showsHidden: { [weak self] in self?.state.showHidden ?? false }
+            showsHidden: { [weak self] in self?.state.showHidden ?? false },
+            tagChoices: { [weak self] in self?.fileTable.tagChoices ?? [] },
+            toggleTag: { [weak self] tag, urls in
+                self?.withTarget { self?.operations.toggleTag(tag, on: urls, $0) }
+            }
         )
     }
 
@@ -489,6 +507,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
 
     // MARK: - View menu
 
+    @objc func toggleAllSizes(_ sender: Any?) { fileTable.toggleSizes() }
+    @objc func toggleProjectBadges(_ sender: Any?) { fileTable.toggleBadges() }
+    @objc func toggleItemCheckBoxes(_ sender: Any?) { fileTable.toggleCheckBoxes() }
+    @objc func applyViewToAllFolders(_ sender: Any?) { fileTable.applyViewToAll() }
+    @objc func resetFolderView(_ sender: Any?) { fileTable.resetView() }
+
     @objc func toggleHiddenFiles(_ sender: Any?) {
         dispatcher.handlers[.toggleHiddenFiles]?()
     }
@@ -500,6 +524,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         switch menuItem.action {
         case #selector(toggleHiddenFiles): menuItem.state = state.showHidden ? .on : .off
+        case #selector(toggleAllSizes): menuItem.state = fileTable.calculatesSizes ? .on : .off
+        case #selector(toggleProjectBadges): menuItem.state = fileTable.showsBadges ? .on : .off
+        case #selector(toggleItemCheckBoxes): menuItem.state = fileTable.showsCheckBoxes ? .on : .off
         case #selector(toggleSidebarPane): menuItem.title = split.isCollapsed ? "Show Sidebar" : "Hide Sidebar"
         default:
             if let action = menuItem.action, let command = Self.menuCommands[action] {
@@ -523,6 +550,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
     }
 
     func windowWillClose(_ notification: Notification) {
+        fileTable.stopReading()
         NotificationCenter.default.removeObserver(self, name: NSApplication.didBecomeActiveNotification, object: nil)
         saveState()
         statusBar.setRefreshesPeriodically(false)

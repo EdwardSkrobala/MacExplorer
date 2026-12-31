@@ -7,12 +7,20 @@ import ExplorerCore
     /// One for the app, so that Undo covers what was done in any window.
     private let operations: OperationsController
     private let templates: TemplatesMenu
+    /// One for the app: closing the window does not let the Mac sleep.
+    private let keepAwake: KeepAwake
+    private static let keepDisplayOnKey = "keepAwakeDisplayOn"
 
     init(options: LaunchOptions) {
         self.options = options
         let queue = options.copyRate.map(FileOperationQueue.init(copyBytesPerSecondForTesting:)) ?? FileOperationQueue()
         operations = OperationsController(playsSounds: !options.uiTest, queue: queue)
         templates = TemplatesMenu(directory: options.templatesDirectory)
+        // A UI test holds no real assertion.
+        keepAwake = KeepAwake(
+            backend: options.uiTest ? RecordingPowerBackend(file: options.powerRecord) : IOKitPowerBackend()
+        )
+        if !options.uiTest { keepAwake.keepsDisplayOn = UserDefaults.standard.bool(forKey: Self.keepDisplayOnKey) }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -23,6 +31,7 @@ import ExplorerCore
         default: break
         }
 
+        operations.onRunningChange = { [keepAwake] in keepAwake.operationsRunning = $0 }
         openBrowser(open: options.openPath)
         templates.load()
     }
@@ -31,7 +40,7 @@ import ExplorerCore
         // A UI test restores only from the throwaway suite it names, never the user's defaults.
         let defaults = options.uiTest ? options.stateSuite.flatMap { UserDefaults(suiteName: $0) } : .standard
         let browser = BrowserWindowController(
-            open: open, persists: !options.uiTest, operations: operations,
+            open: open, persists: !options.uiTest, operations: operations, keepAwake: keepAwake,
             saver: defaults.map(WindowStateSaver.init), templates: templates, terminal: terminalLauncher()
         )
         if let window = browser.window {
@@ -108,6 +117,8 @@ import ExplorerCore
 
     func applicationWillTerminate(_ notification: Notification) {
         browser?.saveState()
+        if !options.uiTest { UserDefaults.standard.set(keepAwake.keepsDisplayOn, forKey: Self.keepDisplayOnKey) }
+        keepAwake.stop()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
@@ -195,6 +206,16 @@ import ExplorerCore
             action: #selector(BrowserWindowController.toggleSidebarPane), keyEquivalent: "s"
         )
         sidebar.keyEquivalentModifierMask = [.control, .command]
+        menu.addItem(.separator())
+        for (title, action) in [
+            ("Calculate All Sizes", #selector(BrowserWindowController.toggleAllSizes)),
+            ("Show Project Badges", #selector(BrowserWindowController.toggleProjectBadges)),
+            ("Item Check Boxes", #selector(BrowserWindowController.toggleItemCheckBoxes)),
+            ("Apply This View to All Folders", #selector(BrowserWindowController.applyViewToAllFolders)),
+            ("Reset This Folder\u{2019}s View", #selector(BrowserWindowController.resetFolderView)),
+        ] {
+            menu.addItem(withTitle: title, action: action, keyEquivalent: "")
+        }
         return menu
     }
 

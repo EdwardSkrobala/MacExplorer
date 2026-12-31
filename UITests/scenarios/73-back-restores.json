@@ -1,0 +1,13 @@
+{
+  "name": "back-restores",
+  "open": "$FIXTURES",
+  "steps": [
+    {"clickRow": {"id": "fileTable", "title": "file2.txt"}},
+    {"key": "l", "mods": ["command"]},
+    {"type": "$FIXTURES/Beta"},
+    {"key": "return"},
+    {"assertRowCount": {"id": "fileTable", "equals": 0}},
+    {"key": "left", "mods": ["option"]},
+    {"assertSelectedName": {"id": "fileTable", "equals": "file2.txt"}}
+  ]
+}
