@@ -634,6 +634,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
             guard let self, event.window === window, window?.attachedSheet == nil, shown.isSplit,
                   let pane = shown.pane(at: event.locationInWindow) else { return event }
             activate(pane)
+            // A header, scroller or margin takes no focus: the keys would stay in the other pane.
+            if shown.other?.table.isFocused == true { pane.table.focus() }
             return event
         }
     }
