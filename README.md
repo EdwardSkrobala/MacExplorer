@@ -15,7 +15,7 @@ It's free and open source (MIT). It's meant to grow: features get added on deman
 
 The whole project is built with [Claude Code](https://claude.com/claude-code): design, plans, code, tests and reviews. The design documents in [`docs/`](docs/) show how it was specified and decided, step by step.
 
-## Features (v0.4)
+## Features (v0.5)
 
 - **Explorer layout:** Back, Forward, **Up** and Recent locations; an address bar with clickable path segments (each with a subfolder menu) that turns into an editable path with ⌘L / Alt+D.
 - **Details table only:** Name, Date Modified, Kind, Size, plus optional Date Created, Date Added and Extension. Sort by any column, keep folders on top, reorder and resize columns. Rows match Finder's spacing and use real file icons.
@@ -27,6 +27,11 @@ The whole project is built with [Claude Code](https://claude.com/claude-code): d
 - **File operations:** move to Trash with ⌫, Delete Permanently (with confirmation), rename inline (F2), batch rename (prefix + number or date, replace text, add text, live preview), New folder, File ▸ New from templates (Text Document, Markdown, RTF, your own), Duplicate, Merge Into, Compress and Extract (zip and 7z). Copying or moving a folder onto a same-named one merges them, Explorer style.
 - **Works with Finder both ways:** copy in Finder and paste here (and back), ⌘X / ⌘V to move, ⌥⌘V to paste-move; drag files between MacExplorer and Finder, the Desktop or the Dock (same drive moves, another drive copies; ⌥ copies, ⌘ moves); drop onto folder rows, sidebar folders or address-bar segments; spring-loaded folders.
 - **Right-click menus:** Open, Open With, Open Terminal Here, Cut/Copy/Paste, Rename, Duplicate, Compress/Extract, Merge Into, Add to Favorites, Copy Path, Share, Services, New, Sort By. Invert Selection with ⌃⌘I.
+- **Views that remember:** each folder keeps its own sort and columns (View ▸ Apply This View to All Folders / Reset); Back and Forward return to the exact scroll position and selection.
+- **Folder sizes:** View ▸ Calculate All Sizes fills in folder sizes in the background, so folders sort by size too.
+- **Project badges:** folders holding a Git, Docker, Terraform, Node, Swift, Rust, Go, Python, Java or Ruby project get a small badge and say so in the Kind column.
+- **Finder colour tags:** coloured dots after names, an optional Tags column, and Tags in the right-click menu — the same tags as Finder, undoable.
+- **Item check boxes** (View menu) and a **keep-awake button** (cup icon: indefinitely, 15 min … 4 h, or until file operations finish; optional "Keep display on").
 - **Undo everything:** ⌘Z / ⇧⌘Z for every operation; undo never deletes, it uses the Trash.
 - **Safe by design:** Replace sends the old item to the Trash; ⌫ only acts on a selection you made; system folders, your home folder and its standard folders are refused; archives can't write outside their folder.
 - **Progress and conflicts:** a progress window with Cancel for long operations, Replace / Skip / Keep Both with "do this for all", Skip / Retry / Cancel on errors.
@@ -92,7 +97,7 @@ make test     # unit tests (use this rather than plain `swift test`)
 
 ## Roadmap
 
-- **Next — folder sizes, per-folder views, scroll and selection memory, colour tags, item check boxes, keep-awake button,** project-folder badges (Git, Docker, Terraform…).
+- **Next — tabs** (Explorer-style, colours by location, pinning, reopen closed) and multiple windows.
 - **Tabs** (Explorer-style, with colours by location, pinning and reopen), **dual pane** (Total Commander style), Quick Look, Get Info with permissions, extended attributes, tags and file hashes, search with wildcards.
 - **Settings** for every key binding, a customizable toolbar with your own commands and scripts, keep-awake button, split/join large files, "which process is using this file".
 
