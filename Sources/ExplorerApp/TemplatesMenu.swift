@@ -29,6 +29,14 @@ import ExplorerCore
         load()
     }
 
+    /// No template has a key, so looking one up must not read the folder.
+    func menuHasKeyEquivalent(
+        _ menu: NSMenu, for event: NSEvent, target: AutoreleasingUnsafeMutablePointer<AnyObject?>,
+        action: UnsafeMutablePointer<Selector?>
+    ) -> Bool {
+        false
+    }
+
     /// The name a new file gets, if not the template's own.
     static func newName(for template: URL) -> String? {
         template.lastPathComponent == "Text Document.txt" ? "New Text Document.txt" : nil

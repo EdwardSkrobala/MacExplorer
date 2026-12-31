@@ -25,6 +25,8 @@ enum StepAction {
     case drag(from: Target, to: Target)
     case chooseMenuItem(String)
     case menuBar([String])
+    case assertQuit(Bool)
+    case assertAppHidden(Bool)
     case assertTitle(id: String, matcher: Matcher)
     case assertColumns(id: String, titles: [String])
     case assertRowName(id: String, index: Int, equals: String)
@@ -121,6 +123,9 @@ struct Step {
                 throw ScenarioError("menuBar takes a menu and the titles down to an item")
             }
             action = .menuBar(path)
+        case "assertQuit", "assertAppHidden":
+            guard let expected = value as? Bool else { throw ScenarioError("\(name) takes true or false") }
+            action = name == "assertQuit" ? .assertQuit(expected) : .assertAppHidden(expected)
         case "chooseMenuItem": action = .chooseMenuItem(try string())
         case "assertTitle": action = .assertTitle(id: try field("id"), matcher: try matcher())
         case "assertColumns": action = .assertColumns(id: try field("id"), titles: try field("equals"))

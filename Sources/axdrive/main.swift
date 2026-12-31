@@ -204,7 +204,12 @@ struct Runner {
     }
 
     func perform(_ step: Step) throws {
-        guard process.isRunning else { throw ScenarioError("the app is no longer running") }
+        // Once the app has quit, what it left behind can still be looked at.
+        switch step.action {
+        case .shell, .sleep, .assertQuit: break
+        default:
+            guard process.isRunning else { throw ScenarioError("the app is no longer running") }
+        }
 
         /// Retries `check` on the element with `id`; it returns what is wrong, or nil.
         func expect(_ id: String, _ check: (AXUIElement) -> String?) throws {
@@ -240,6 +245,7 @@ struct Runner {
                 target = $0
                 return nil
             }
+            try stayActive()
             guard let target, client.press(target) else { throw ScenarioError("cannot press \(id)") }
             settle()
         case .clickRow(let id, let title):
@@ -307,12 +313,28 @@ struct Runner {
         case .menuBar(let path):
             try stayActive()
             var item: AXUIElement?
+            // Pressing a disabled item does nothing, without saying so.
             try eventually(step.timeoutMs) { _ in
                 item = client.menuBarItem(path)
-                return item == nil ? "the menu bar has no \(path.joined(separator: " > "))" : nil
+                guard let item else { return "the menu bar has no \(path.joined(separator: " > "))" }
+                return client.isEnabled(item) == false ? "\(path.joined(separator: " > ")) is disabled" : nil
             }
             guard let item, client.press(item) else { throw ScenarioError("cannot choose \(path)") }
             settle()
+        case .assertQuit(let expected):
+            if expected {
+                try eventually(step.timeoutMs) { _ in process.isRunning ? "the app did not quit" : nil }
+            } else {
+                usleep(1_000_000)
+                guard process.isRunning else { throw ScenarioError("the app has quit") }
+            }
+        case .assertAppHidden(let expected):
+            try eventually(step.timeoutMs) { _ in
+                // A run loop turn, or NSRunningApplication keeps answering with what it first saw.
+                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
+                let hidden = NSRunningApplication(processIdentifier: process.processIdentifier)?.isHidden
+                return hidden == expected ? nil : "the app is \(hidden == true ? "" : "not ")hidden"
+            }
         case .assertTitle(let id, let matcher):
             try expect(id) { matcher.complaint("title of \(id)", client.title($0)) }
         case .assertColumns(let id, let titles):

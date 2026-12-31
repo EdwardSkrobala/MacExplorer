@@ -18,7 +18,7 @@ import AppKit
     static func show(_ alert: NSAlert, for run: OperationRun) async -> NSApplication.ModalResponse {
         let window = run.window
         let presentation = presentation(
-            hasWindow: window != nil, isVisible: window?.isVisible == true,
+            hasWindow: window != nil && (window as? BrowserWindow)?.isClosed != true, isVisible: window?.isVisible == true,
             isMiniaturized: window?.isMiniaturized == true, isAppHidden: NSApp.isHidden
         )
         if NSApp.isHidden { NSApp.unhideWithoutActivation() }

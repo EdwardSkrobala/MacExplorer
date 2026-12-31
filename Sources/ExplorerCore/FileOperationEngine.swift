@@ -492,14 +492,17 @@ final class FileOperationEngine {
     }
 
     private func choice(source: String, existing: String) async throws -> ConflictChoice {
-        if let stickyChoice { return stickyChoice }
+        // Replacing a folder with a file, or a file with a folder, is never agreed to in advance.
+        func isFolder(_ path: String) -> Bool { FS.info(path).map(FS.isDirectory) == true && !FS.isPackage(path) }
+        let crossesKinds = isFolder(source) != isFolder(existing)
+        if let stickyChoice, !(crossesKinds && stickyChoice == .replace) { return stickyChoice }
         let (choice, applyToAll) = await conflicts(ConflictRequest(
             source: FS.url(source, isDirectory: FS.info(source).map(FS.isDirectory) ?? false),
             existing: FS.url(existing, isDirectory: FS.info(existing).map(FS.isDirectory) ?? false),
             index: doneItems, remaining: max(totalItems - doneItems - 1, 0)
         ))
         try checkCancelled()
-        if applyToAll { stickyChoice = choice }
+        if applyToAll, !(crossesKinds && choice == .replace) { stickyChoice = choice }
         return choice
     }
 

@@ -1,0 +1,14 @@
+{
+  "name": "close-reopen",
+  "open": "$BUILD/opsfixtures",
+  "steps": [
+    {"assertRowCount": {"id": "fileTable", "equals": 4}},
+    {"key": "w", "mods": ["command"]},
+    {"assertHidden": "fileTable"},
+    {"assertQuit": false},
+    {"shell": "open \"$BUILD/MacExplorer.app\""},
+    {"assertRowCount": {"id": "fileTable", "equals": 4}, "timeoutMs": 10000},
+    {"key": "q", "mods": ["command"]},
+    {"assertQuit": true}
+  ]
+}

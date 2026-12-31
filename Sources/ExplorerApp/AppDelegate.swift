@@ -23,10 +23,15 @@ import ExplorerCore
         default: break
         }
 
+        openBrowser(open: options.openPath)
+        templates.load()
+    }
+
+    private func openBrowser(open: URL?) {
         // A UI test restores only from the throwaway suite it names, never the user's defaults.
         let defaults = options.uiTest ? options.stateSuite.flatMap { UserDefaults(suiteName: $0) } : .standard
         let browser = BrowserWindowController(
-            open: options.openPath, persists: !options.uiTest, operations: operations,
+            open: open, persists: !options.uiTest, operations: operations,
             saver: defaults.map(WindowStateSaver.init)
         )
         if let window = browser.window {
@@ -38,17 +43,63 @@ import ExplorerCore
                 window.setFrameAutosaveName("browser")
             }
         }
+        browser.onClose = { [weak self, weak browser] in
+            // Let go of it once it is done closing.
+            Task { @MainActor in
+                if let browser, self?.browser === browser { self?.browser = nil }
+            }
+        }
         browser.showWindow(nil)
         NSApp.activate()
         self.browser = browser
-        templates.load()
+    }
+
+    /// The Dock icon, or opening the app again, brings a window back. Where we were is restored;
+    /// a UI test that keeps nothing goes back to where it started.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        // The progress panel counts as a visible window, so it is the browser that is asked after.
+        guard browser == nil || (browser?.window as? BrowserWindow)?.isClosed == true else { return true }
+        openBrowser(open: options.uiTest && options.stateSuite == nil ? options.openPath : nil)
+        return false
+    }
+
+    /// Quitting in the middle of an operation is asked about, and then waits for it to stop.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        let count = operations.runningCount
+        guard count > 0 else { return .terminateNow }
+        let alert = NSAlert()
+        alert.messageText = Self.quitQuestion(count)
+        alert.informativeText = "What is not yet done stays where it is."
+        let stop = alert.addButton(withTitle: "Stop and Quit")
+        stop.setAccessibilityIdentifier("quitStop")
+        stop.keyEquivalent = ""
+        alert.addButton(withTitle: "Cancel").setAccessibilityIdentifier("quitCancel")
+        // Waiting for the answer, AppKit runs the loop in the modal panel mode.
+        RunLoop.main.perform(inModes: [.default, .modalPanel]) { [operations] in
+            MainActor.assumeIsolated {
+                NSApp.activate()
+                guard alert.runModal() == .alertFirstButtonReturn else {
+                    sender.reply(toApplicationShouldTerminate: false)
+                    return
+                }
+                Task {
+                    await operations.stopAll()
+                    sender.reply(toApplicationShouldTerminate: true)
+                }
+            }
+        }
+        return .terminateLater
+    }
+
+    static func quitQuestion(_ count: Int) -> String {
+        count == 1 ? "Stop 1 operation and quit?" : "Stop \(count.formatted()) operations and quit?"
     }
 
     func applicationWillTerminate(_ notification: Notification) {
         browser?.saveState()
     }
 
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
 

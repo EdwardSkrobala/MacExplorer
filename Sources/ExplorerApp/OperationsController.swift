@@ -6,6 +6,8 @@ import ExplorerCore
     let window: NSWindow
     let table: FileTableViewController
     let state: BrowserState
+
+    @MainActor var isClosed: Bool { (window as? BrowserWindow)?.isClosed == true }
 }
 
 /// Runs the file commands: one per app, with the queue and the undo journal. Shows what needs
@@ -17,10 +19,13 @@ import ExplorerCore
     /// What the Edit menu names; nil while there is nothing to do or an operation is running.
     private(set) var undoTitle: String?
     private(set) var redoTitle: String?
-    private var running = 0
+    private var runs: [OperationRun] = []
+    var runningCount: Int { runs.count }
     private let playsSounds: Bool
     /// Told whether any operation is running.
-    var onBusyChange: ((Bool) -> Void)?
+    var onBusyChange: ((Bool) -> Void)? {
+        didSet { onBusyChange?(!runs.isEmpty) }
+    }
 
     init(playsSounds: Bool, queue: FileOperationQueue = FileOperationQueue()) {
         self.playsSounds = playsSounds
@@ -135,7 +140,7 @@ import ExplorerCore
         let apply: (URL, URL) -> Void = { [self] in merge($0, into: $1, target) }
         if urls.count == 2 {
             MergeSheet.present(first, urls[1], in: target.window, merge: apply)
-        } else {
+        } else if urls.count == 1 {
             MergeSheet.chooseTarget(for: first, in: target.window, merge: apply)
         }
     }
@@ -185,7 +190,7 @@ import ExplorerCore
     /// Applies a name typed in the table. One that can't be used is said so, and edited again.
     func applyRename(_ target: OperationsTarget, of url: URL, to typed: String) {
         let old = url.lastPathComponent
-        guard !typed.utf8.elementsEqual(old.utf8) else { return }
+        guard !typed.utf8.elementsEqual(old.utf8), !target.isClosed else { return }
         if let problem = Self.renameProblem(typed, old: old) {
             refuse(typed, of: url, because: problem, in: target)
             return
@@ -208,6 +213,7 @@ import ExplorerCore
             let alert = NSAlert()
             alert.messageText = "The name \u{201C}\(typed)\u{201D} can't be used."
             alert.informativeText = message
+            guard !target.isClosed else { return }
             await alert.beginSheetModal(for: target.window)
             target.table.focus()
             target.table.beginRename(url, typed: typed)
@@ -244,6 +250,8 @@ import ExplorerCore
     }
 
     private func finish(_ result: OperationResult, in target: OperationsTarget, ticket: Int) {
+        // A closed window has stopped watching, and must not start again.
+        guard !target.isClosed else { return }
         target.state.reload()
         target.table.selectWhenListed(result.created, ticket: ticket)
     }
@@ -260,16 +268,16 @@ import ExplorerCore
             errors: errors ?? errorResolver(run, isBatch: operation.isBatchRename), started: follower(run)
         )
         await ended(run)
-        target.state.reload()
+        if !target.isClosed { target.state.reload() }
         return result
     }
 
     private func began(_ title: String, in target: OperationsTarget) -> OperationRun {
-        running += 1
         undoTitle = nil
         redoTitle = nil
         onBusyChange?(true)
         let run = OperationRun(title: title, window: target.window)
+        runs.append(run)
         // Only what takes a while is listed.
         run.reveal = Task { [panel] in
             guard (try? await Task.sleep(for: .milliseconds(500))) != nil, !Task.isCancelled else { return }
@@ -293,13 +301,21 @@ import ExplorerCore
     private func ended(_ run: OperationRun) async {
         run.reveal?.cancel()
         panel.remove(run)
-        running -= 1
-        onBusyChange?(running > 0)
+        runs.removeAll { $0 === run }
+        onBusyChange?(!runs.isEmpty)
         let undo = await journal.undoTitle
         let redo = await journal.redoTitle
-        guard running == 0 else { return }
+        guard runs.isEmpty else { return }
         undoTitle = undo
         redoTitle = redo
+    }
+
+    /// Cancels everything and returns once it has all stopped, partial copies cleared away.
+    func stopAll() async {
+        for run in runs { run.cancel() }
+        while !runs.isEmpty {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
     }
 
     // MARK: - Asking
@@ -316,7 +332,8 @@ import ExplorerCore
         let alert = NSAlert()
         alert.messageText = title
         alert.informativeText = errors.prefix(5).map(\.message).joined(separator: "\n")
-        alert.beginSheetModal(for: target.window)
+        let run = OperationRun(title: title, window: target.window)
+        Task { _ = await OperationAlert.show(alert, for: run) }
     }
 }
 

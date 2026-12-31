@@ -31,7 +31,8 @@ import ExplorerCore
         if NSApp.modalWindow == sheet {
             NSApp.stopModal(withCode: .abort)
         } else {
-            window?.endSheet(sheet, returnCode: .abort)
+            // A sheet still waiting its turn has no parent yet.
+            (sheet.sheetParent ?? window)?.endSheet(sheet, returnCode: .abort)
         }
     }
 }
@@ -205,6 +206,17 @@ private final class ProgressRow: NSStackView {
         panel.isFloatingPanel = true
         panel.becomesKeyOnlyIfNeeded = true
         panel.isReleasedWhenClosed = false
+        // Stays in sight while another app is in front, but not on top of it.
+        panel.hidesOnDeactivate = false
+        panel.level = NSApp.isActive ? .floating : .normal
+        for (name, level) in [
+            (NSApplication.didBecomeActiveNotification, NSWindow.Level.floating),
+            (NSApplication.didResignActiveNotification, .normal),
+        ] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak panel] _ in
+                MainActor.assumeIsolated { panel?.level = level }
+            }
+        }
         panel.setAccessibilityIdentifier("operationProgress")
 
         stack.orientation = .vertical

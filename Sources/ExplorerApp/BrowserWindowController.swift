@@ -1,6 +1,16 @@
 import AppKit
 import ExplorerCore
 
+/// Knows whether it has been closed, which a window out of sight does not tell by itself.
+final class BrowserWindow: NSWindow {
+    private(set) var isClosed = false
+
+    override func close() {
+        isClosed = true
+        super.close()
+    }
+}
+
 /// The window shell: tab strip, nav row, content (sidebar beside file table) and status bar,
 /// top to bottom.
 final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMenuItemValidation {
@@ -19,6 +29,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
     private let volumes = VolumeMonitor()
     private let operations: OperationsController
     private var isShowingAlert = false
+    /// Told once the window has closed; the app goes on without it.
+    var onClose: (() -> Void)?
     /// Nil if where we are is neither restored nor saved.
     private let saver: WindowStateSaver?
     /// The bookmark of the folder at `path`, made off the main thread as soon as we are there.
@@ -36,12 +48,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         sidebar = SidebarViewController(persists: persists)
         split = SidebarSplit(sidebar: sidebar.view, content: fileTable.view, persists: persists)
         navBar = NavBarView(addressBar: addressBar)
-        let window = NSWindow(
+        let window = BrowserWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1000, height: 650),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.minSize = NSSize(width: 640, height: 400)
@@ -313,7 +326,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
     }
 
     @objc func menuOpenTemplates(_ sender: NSMenuItem) {
-        guard let directory = sender.representedObject as? URL else { return }
+        guard let directory = sender.representedObject as? URL, window?.attachedSheet == nil,
+              !fileTable.isRenaming else { return }
         Task {
             // Made again if it has gone.
             _ = await TemplatesMenu.read(directory)
@@ -355,7 +369,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         default:
             if let action = menuItem.action, let command = Self.menuCommands[action] {
                 let needsSelection = command != .newFolder && command != .newTextDocument
-                let removes = command == .moveToTrash || command == .deletePermanently
+                // These take something away, so only what the user selected will do.
+                let removes = [.moveToTrash, .deletePermanently, .mergeInto].contains(command)
                 return isAvailable(command) && !(needsSelection && fileTable.selectedItems.isEmpty)
                     && !(removes && !fileTable.isSelectionUsers)
             }
@@ -379,6 +394,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         sidebar.stopWatching()
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
         keyMonitor = nil
+        saver?.snapshot = nil
+        onClose?()
     }
 
     /// One alert, however many broken links were opened at once.

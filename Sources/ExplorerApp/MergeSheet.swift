@@ -21,7 +21,7 @@ import AppKit
         let sheet = MergeSheet(source: first, target: second)
         let alert = sheet.alert
         alert.messageText = title(first, second)
-        alert.informativeText = "What the first folder holds moves into the second."
+        alert.informativeText = "What the first folder holds moves into the second, and the emptied folder goes to the Trash."
         alert.addButton(withTitle: "Merge").setAccessibilityIdentifier("mergeConfirm")
         let cancel = alert.addButton(withTitle: "Cancel")
         cancel.setAccessibilityIdentifier("mergeCancel")

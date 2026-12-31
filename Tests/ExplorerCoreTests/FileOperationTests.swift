@@ -218,6 +218,27 @@ struct FileOperationTests {
         #expect(tree(to) == ["a", "a (2)", "b", "b (2)", "c", "c (2)"])
     }
 
+    /// "a" and "d" are files over files, "b" a file over a folder, "c" a folder over a file.
+    @Test func replaceForAllStopsWhereTheKindsDiffer() async throws {
+        defer { tmp.remove() }
+        let bin = try tmp.dir("bin")
+        var hooks = EngineHooks()
+        hooks.trashItem = { url in
+            let target = bin.appending(path: UUID().uuidString)
+            try FileManager.default.moveItem(at: url, to: target)
+            return target
+        }
+        _ = try file("from/c/inside", "new")
+        let sources = [try file("from/a", "new"), try file("from/b", "new"), at("from/c"), try file("from/d", "new")]
+        for name in ["a", "b/kept", "c", "d"] { _ = try file("to/\(name)", "old") }
+        let answers = Answers(conflict: .replace, applyToAll: true)
+
+        _ = await answers.run(.copy(sources, to: to), on: FileOperationQueue(allowClone: true, hooks: hooks))
+
+        #expect(answers.conflicts.map(\.existing.lastPathComponent) == ["a", "b", "c"])
+        #expect(at("to/d").text == "new")
+    }
+
     @Test func skipLeavesBoth() async throws {
         defer { tmp.remove() }
         let source = try file("from/a", "new")

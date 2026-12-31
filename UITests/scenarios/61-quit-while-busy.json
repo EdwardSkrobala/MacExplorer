@@ -1,0 +1,31 @@
+{
+  "name": "quit-while-busy",
+  "setup": ["mkfile 300m build/opsfixtures/mxops-big.bin"],
+  "cleanup": ["rm -f \"$BUILD/opsfixtures/mxops-big.bin\" \"$BUILD/opsfixtures/mxops-big - Copy.bin\""],
+  "env": {"EXPLORER_UI_COPY_RATE": "5000000"},
+  "open": "$BUILD/opsfixtures",
+  "steps": [
+    {"assertRowCount": {"id": "fileTable", "equals": 5}},
+    {"clickRow": {"id": "fileTable", "title": "mxops-big.bin"}},
+    {"key": "d", "mods": ["command"]},
+    {"waitFor": "cancelOperation", "timeoutMs": 5000},
+    {"key": "q", "mods": ["command"]},
+    {"waitFor": "quitCancel"},
+    {"screenshot": "quit-while-busy"},
+    {"click": "quitCancel"},
+    {"assertHidden": "quitCancel"},
+    {"assertQuit": false},
+    {"waitFor": "cancelOperation"},
+    {"key": "w", "mods": ["command"]},
+    {"assertHidden": "fileTable"},
+    {"assertQuit": false},
+    {"waitFor": "cancelOperation"},
+    {"shell": "open \"$BUILD/MacExplorer.app\""},
+    {"assertValue": {"id": "statusWorking", "contains": "Working"}, "timeoutMs": 10000},
+    {"key": "q", "mods": ["command"]},
+    {"waitFor": "quitStop"},
+    {"click": "quitStop"},
+    {"assertQuit": true, "timeoutMs": 10000},
+    {"shell": "cd \"$BUILD/opsfixtures\" && test \"$(stat -f %z mxops-big.bin)\" = 314572800 && test ! -e 'mxops-big - Copy.bin' && test \"$(ls -A | wc -l | tr -d ' ')\" = 5"}
+  ]
+}

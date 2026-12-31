@@ -109,6 +109,22 @@ import Testing
         #expect(TemplatesMenu.newName(for: url("/t/Markdown Document.md")) == nil)
     }
 
+    @Test func theAppOutlivesItsWindowAndAsksToStopByCount() {
+        let delegate = AppDelegate(options: LaunchOptions.parse([], env: ["EXPLORER_UI_TEST": "1"]))
+        #expect(!delegate.applicationShouldTerminateAfterLastWindowClosed(NSApplication.shared))
+        #expect(delegate.applicationShouldTerminate(NSApplication.shared) == .terminateNow)
+        #expect(AppDelegate.quitQuestion(1) == "Stop 1 operation and quit?")
+        #expect(AppDelegate.quitQuestion(2) == "Stop 2 operations and quit?")
+    }
+
+    @Test func aClosedWindowIsToldFromOneOutOfSight() {
+        let window = BrowserWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        #expect(!window.isClosed)
+        window.close()
+        #expect(window.isClosed)
+    }
+
     @Test func archiveOperationsSayWhatTheyDo() {
         #expect(ProgressText.title(.compress([url("/t/a"), url("/t/b")], format: .zip)) == "Compressing 2 items")
         #expect(ProgressText.title(.extract(url("/t/a.zip"))) == "Extracting \u{201C}a.zip\u{201D}")
