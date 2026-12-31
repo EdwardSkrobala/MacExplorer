@@ -4,12 +4,14 @@ Read this first in every session, whichever agent you are. Update it at the end 
 
 ## Now
 
-- **Released:** v0.6.0 (M1–M5a: browsing, file operations, Finder clipboard/drag & drop, context menu, views/badges/tags/keep awake, tabs and windows). `main` = latest release. No branch in progress.
-- **Next milestone: M5b**, plan ready: `docs/superpowers/plans/2026-12-31-m5b-panes-info-search.md` (12 tasks; Part 1 → v0.7.0 = tasks 1–5, Part 2 → v0.8.0 = tasks 6–12). Create branch `m5b-panes-info-search` from `main` and start with **Task 1 (dual pane)**. One task per session; tick the plan's checkboxes as you go. Tasks 6–7 (admin elevation) are security-sensitive: prefer Claude for them or for their review.
+- **Released:** v0.6.0 (M1–M5a: browsing, file operations, Finder clipboard/drag & drop, context menu, views/badges/tags/keep awake, tabs and windows). `main` = latest release. 
+- **In progress: M5b** on branch `m5b-panes-info-search`, plan `docs/superpowers/plans/2026-12-31-m5b-panes-info-search.md`. **Task 1 (dual pane) done** (88f2a5f). **Next: Task 2 (Quick Look).** One task per session; tick the plan's checkboxes as you go. Tasks 6–7 (admin elevation) are security-sensitive: prefer Claude for them or for their review.
 - **Then M6:** Settings (every key binding, options, terminal picker, tab colour rules UI), customizable toolbar, split/join, default folder viewer.
 
 ## Open issues carried forward
 
+- **`make bench` idle_memory_mb fails: 78–80 MB against < 60.** Measured the same (80 MB) on 0d07275, before Task 1, so it is not from dual pane. Not investigated (M1 noted ~52 MB). Resolve before releasing v0.7.0.
+- Dual pane: the workspace file is now version 2; v0.6.0 will not read it (starts fresh if downgraded). Recently closed tabs' second pane does not follow a volume rename. Divider drag and drag between panes have no UI scenario; try them by hand.
 - Tabs: minimum width 60 pt; tabs that don't fit are hidden with no overflow menu yet (reach them with ⌃Tab / ⌘1–9). Add an overflow menu.
 - M5a review Minors and the hand-test list: `docs/superpowers/notes/m5a-final-review.md`.
 
@@ -19,6 +21,8 @@ Read this first in every session, whichever agent you are. Update it at the end 
 - Full lists: `docs/superpowers/notes/m*-carryover.md`.
 
 ## Log
+
+- 2026-12-31 — M5b Task 1 done by Claude Sonnet (88f2a5f). An earlier Qwen attempt did not compile; it is kept on `qwen/m5b-task1-attempt` and the task was redone from the plan. Next: Task 2 Quick Look.
 
 - 2026-12-31 — M5b plan written by Claude for the local agent. Next: Task 1.
 

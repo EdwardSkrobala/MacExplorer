@@ -58,11 +58,11 @@
 - Modify: `Sources/ExplorerApp/TabContent.swift` (host one or two pane controllers in an `NSSplitView`), `BrowserWindowController.swift` (active pane, outline, status bar follows the active pane), `KeyBindings.swift` (append `switchPane` = F6, `copyToOtherPane`, `moveToOtherPane` unbound), `CommandDispatcher.swift`, `ContextMenuBuilder.swift` (Copy/Move to Other Pane when split), the View menu in `AppDelegate.swift`.
 - Test: `Tests/ExplorerCoreTests/` (split-state round-trip, old-format decode). Scenario `90-dual-pane.json` (split, F6, navigate each pane independently, Copy to Other Pane, ⌘Z, unsplit).
 
-- [ ] Write the failing core tests; run `make test` and see them fail.
-- [ ] Implement the core changes; `make test` passes.
-- [ ] Implement the app side. Copy/Move to Other Pane use the existing `OperationsController` copy/move through `journal.perform`. Dragging between panes reuses the existing drop code.
-- [ ] Scenario 90; `make ui-check`, `make bench` all PASS.
-- [ ] Commit, update `docs/HANDOFF.md`, commit.
+- [x] Write the failing core tests; run `make test` and see them fail.
+- [x] Implement the core changes; `make test` passes.
+- [x] Implement the app side. Copy/Move to Other Pane use the existing `OperationsController` copy/move through `journal.perform`. Dragging between panes reuses the existing drop code.
+- [x] Scenario 90; `make ui-check`, `make bench` all PASS. (ui-check 66/66; bench: idle memory fails on the unchanged baseline too, see HANDOFF.)
+- [x] Commit, update `docs/HANDOFF.md`, commit.
 
 ### Task 2: Quick Look
 
