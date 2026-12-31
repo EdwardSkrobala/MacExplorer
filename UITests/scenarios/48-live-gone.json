@@ -1,13 +1,16 @@
 {
   "name": "live-gone",
   "open": "$FIXTURES/Beta",
+  "cleanup": ["[ ! -d \"$FIXTURES/Beta2\" ] || { rm -rf \"$FIXTURES/Beta\" && mv \"$FIXTURES/Beta2\" \"$FIXTURES/Beta\"; }"],
   "steps": [
     {"assertValue": {"id": "statusItems", "equals": "0 items"}},
     {"shell": "mv \"$FIXTURES/Beta\" \"$FIXTURES/Beta2\""},
     {"waitFor": "listingMessage"},
     {"assertValue": {"id": "listingMessage", "equals": "This folder no longer exists."}},
+    {"assertValue": {"id": "statusItems", "equals": ""}},
     {"shell": "mv \"$FIXTURES/Beta2\" \"$FIXTURES/Beta\""},
     {"assertHidden": "listingMessage"},
+    {"assertValue": {"id": "statusItems", "equals": "0 items"}},
     {"assertRowCount": {"id": "fileTable", "equals": 0}}
   ]
 }

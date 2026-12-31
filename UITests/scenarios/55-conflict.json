@@ -1,0 +1,28 @@
+{
+  "name": "conflict",
+  "setup": [
+    "cd build/opsfixtures && mkdir mxops-incoming mxops-target",
+    "cd build/opsfixtures && echo new-alpha > mxops-incoming/mxops-alpha.txt && echo new-beta > mxops-incoming/mxops-beta.txt",
+    "cd build/opsfixtures && echo old-alpha > mxops-target/mxops-alpha.txt && echo old-beta > mxops-target/mxops-beta.txt"
+  ],
+  "open": "$BUILD/opsfixtures",
+  "steps": [
+    {"assertRowCount": {"id": "fileTable", "equals": 6}},
+    {"clickRow": {"id": "fileTable", "title": "mxops-incoming"}},
+    {"key": "down", "mods": ["shift"]},
+    {"menuBar": ["File", "Merge Into…"]},
+    {"waitFor": "mergeConfirm"},
+    {"click": "mergeConfirm"},
+    {"waitFor": "conflictKeepBoth"},
+    {"assertEnabled": {"id": "conflictApplyToAll", "equals": true}},
+    {"screenshot": "conflict"},
+    {"click": "conflictKeepBoth"},
+    {"sleepMs": 800},
+    {"waitFor": "conflictSkip"},
+    {"click": "conflictSkip"},
+    {"assertHidden": "conflictSkip"},
+    {"sleepMs": 500},
+    {"shell": "cd \"$BUILD/opsfixtures\" && test \"$(cat mxops-target/mxops-alpha.txt)\" = old-alpha && test \"$(cat 'mxops-target/mxops-alpha (2).txt')\" = new-alpha"},
+    {"shell": "cd \"$BUILD/opsfixtures\" && test \"$(cat mxops-target/mxops-beta.txt)\" = old-beta && test \"$(cat mxops-incoming/mxops-beta.txt)\" = new-beta && test ! -e 'mxops-target/mxops-beta (2).txt'"}
+  ]
+}

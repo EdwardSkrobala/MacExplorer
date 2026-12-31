@@ -15,6 +15,10 @@ private let specDefaults: [(KeyChord, Command)] = [
     (chord("f5"), .refresh), (chord("r", .command), .refresh),
     (chord("s", [.control, .command]), .toggleSidebar),
     (chord(".", [.command, .shift]), .toggleHiddenFiles),
+    (chord("delete"), .moveToTrash), (chord("delete", .command), .moveToTrash),
+    (chord("delete", [.option, .command]), .deletePermanently), (chord("delete", .shift), .deletePermanently),
+    (chord("f2"), .rename), (chord("n", [.shift, .command]), .newFolder), (chord("d", .command), .duplicate),
+    (chord("z", .command), .undo), (chord("z", [.shift, .command]), .redo),
 ]
 
 @Suite struct KeyBindingsTests {
@@ -30,7 +34,12 @@ private let specDefaults: [(KeyChord, Command)] = [
         #expect(KeyBindings.defaults.chords(for: .toggleSidebar) == [chord("s", [.control, .command])])
         #expect(KeyBindings.defaults.chords(for: .toggleHiddenFiles) == [chord(".", [.command, .shift])])
         // Persisted by name and matched in this order.
-        #expect(Command.allCases.suffix(3) == [.refresh, .toggleSidebar, .toggleHiddenFiles])
+        #expect(Command.allCases == [
+            .goBack, .goForward, .goUp, .openSelection, .editAddress, .refresh, .toggleSidebar, .toggleHiddenFiles,
+            .moveToTrash, .deletePermanently, .rename, .newFolder, .newTextDocument, .duplicate, .undo, .redo,
+            .compress, .extract, .mergeInto,
+        ])
+        #expect(KeyBindings.defaults.chords(for: .newTextDocument) == [])
     }
 
     @Test func savedBindingsWithoutNewCommandsGetDefaults() throws {
@@ -75,7 +84,7 @@ private let specDefaults: [(KeyChord, Command)] = [
     }
 
     @Test func decodingFillsMissingCommandsWithDefaults() throws {
-        let bindings = try decode(["goUp": [], "refresh": [["key": "f2", "modifiers": 0]]])
+        let bindings = try decode(["goUp": [], "refresh": [["key": "f2", "modifiers": 0]], "rename": []])
 
         #expect(bindings.chords(for: .goUp) == [])
         #expect(bindings.chords(for: .refresh) == [chord("f2")])

@@ -4,8 +4,11 @@ import Foundation
 /// Words the selection and its size, adding up folders in the background.
 @MainActor final class SelectionSizer {
     var onChange: ((String) -> Void)?
-    /// Nil if the next selection is to be worded afresh, whatever it is.
-    private var selected: Set<FileItem>? = []
+    /// What the text is about. By URL, so that new metadata or a folder's new date is not a new
+    /// selection. Nil if the next selection is to be worded afresh, whatever it is.
+    private var selected: Set<URL>? = []
+    /// The file sizes last seen among them.
+    private var fileSizes: [URL: Int64] = [:]
     /// False if the shown text leaves out the size of a folder.
     private var isComplete = true
     /// The one running sum; a new selection cancels it.
@@ -14,9 +17,16 @@ import Foundation
     /// Folders are only added up for a selection the user made; otherwise navigating alone would
     /// read whole trees, and could raise privacy prompts.
     func show(_ items: [FileItem], isUsers: Bool) {
-        // The same items again, as after a re-sort, keep the sum that is shown or under way.
-        let new = Set(items)
-        guard new != selected || (isUsers && !isComplete) else { return }
+        let new = Set(items.map(\.url))
+        let known = Dictionary(
+            items.compactMap { item in item.size.map { (item.url, $0) } }, uniquingKeysWith: { first, _ in first }
+        )
+        let changed = known.contains { url, size in fileSizes[url].map { $0 != size } ?? false }
+        let hasFolder = items.contains { $0.isDirectory || $0.isPackage }
+        fileSizes = known
+        // The same items again, as after a re-sort or reload, keep the sum of their folders that is
+        // shown or under way. Anything else costs nothing to word again.
+        if new == selected, hasFolder, isComplete, !changed { return }
         selected = new
         isComplete = true
         cancel()

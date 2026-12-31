@@ -1,3 +1,4 @@
+import ExplorerCore
 import Foundation
 
 struct LaunchOptions {
@@ -10,6 +11,12 @@ struct LaunchOptions {
     /// `EXPLORER_STATE_SUITE=<name>`, in UI tests only: the defaults suite that where we were is
     /// restored from and saved to.
     let stateSuite: String?
+    /// `EXPLORER_UI_COPY_RATE=<bytes per second>`, in UI tests only: copies are slowed to it, and
+    /// nothing is cloned.
+    var copyRate: Int?
+    /// Where New finds its templates. A UI test never uses the user's folder:
+    /// `EXPLORER_TEMPLATES_DIR` names one, else a temporary one does.
+    var templatesDirectory = Templates.defaultDirectory
 
     static func parse(_ args: [String], env: [String: String]) -> LaunchOptions {
         var openPath: URL?
@@ -18,9 +25,17 @@ struct LaunchOptions {
             openPath = URL(filePath: path, directoryHint: .isDirectory)
         }
         let uiTest = env["EXPLORER_UI_TEST"] == "1"
-        return LaunchOptions(
+        var options = LaunchOptions(
             openPath: openPath, uiTest: uiTest, appearance: uiTest ? env["EXPLORER_APPEARANCE"] : nil,
             stateSuite: uiTest ? env["EXPLORER_STATE_SUITE"] : nil
         )
+        if uiTest {
+            options.copyRate = env["EXPLORER_UI_COPY_RATE"].flatMap(Int.init)
+            let temporary = FileManager.default.temporaryDirectory
+                .appending(path: "MacExplorer-uitest-templates", directoryHint: .isDirectory)
+            options.templatesDirectory = env[Templates.environmentKey]?.isEmpty == false
+                ? Templates.directory(environment: env) : temporary
+        }
+        return options
     }
 }

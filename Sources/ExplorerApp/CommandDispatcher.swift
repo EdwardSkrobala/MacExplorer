@@ -24,15 +24,25 @@ import ExplorerCore
            !worksWhileTyping(command) {
             return false
         }
+        // ⌫, ⌘Z and the like edit the text, not the files.
+        if firstResponderIsTextInput, Self.fileCommands.contains(command) { return false }
         // ⌘↑ is goUp, but in a text input it moves the caret.
         if firstResponderIsTextInput, command == .goUp { return false }
-        // Holding Return must not open one folder after another.
-        if command == .openSelection, event.isARepeat { return true }
+        // Holding Return must not open one folder after another, nor ⌫ trash one file after another.
+        if event.isARepeat, Self.oncePerPress.contains(command) { return true }
         handler()
         return true
     }
 
     private static let functionKeys: Set<String> = ["f5"]
+    private static let fileCommands: Set<Command> = [
+        .moveToTrash, .deletePermanently, .rename, .newFolder, .newTextDocument, .duplicate, .undo, .redo,
+        .compress, .extract, .mergeInto,
+    ]
+    private static let oncePerPress: Set<Command> = [
+        .openSelection, .moveToTrash, .deletePermanently, .rename, .newFolder, .newTextDocument, .duplicate,
+        .compress, .extract, .mergeInto,
+    ]
 }
 
 extension KeyChord {

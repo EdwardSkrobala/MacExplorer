@@ -1,0 +1,21 @@
+{
+  "name": "duplicate",
+  "cleanup": ["rm -f \"$HOME/.Trash/mxops-alpha - Copy (2).txt\" 2>/dev/null || true"],
+  "open": "$BUILD/opsfixtures",
+  "steps": [
+    {"assertRowCount": {"id": "fileTable", "equals": 4}},
+    {"clickRow": {"id": "fileTable", "title": "mxops-alpha.txt"}},
+    {"key": "d", "mods": ["command"]},
+    {"assertRowCount": {"id": "fileTable", "equals": 5}},
+    {"assertSelectedName": {"id": "fileTable", "equals": "mxops-alpha - Copy.txt"}},
+    {"clickRow": {"id": "fileTable", "title": "mxops-alpha.txt"}},
+    {"key": "d", "mods": ["command"]},
+    {"assertRowCount": {"id": "fileTable", "equals": 6}},
+    {"assertSelectedName": {"id": "fileTable", "equals": "mxops-alpha - Copy (2).txt"}},
+    {"shell": "test \"$(cat \"$BUILD/opsfixtures/mxops-alpha - Copy (2).txt\")\" = alpha"},
+    {"screenshot": "duplicated"},
+    {"key": "z", "mods": ["command"]},
+    {"assertRowCount": {"id": "fileTable", "equals": 5}},
+    {"assertNoRow": {"id": "fileTable", "title": "mxops-alpha - Copy (2).txt"}}
+  ]
+}

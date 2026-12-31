@@ -1,0 +1,28 @@
+{
+  "name": "hidden-app-asks",
+  "setup": [
+    "mkfile 60m build/opsfixtures/mxops-big.bin",
+    "chmod 000 build/opsfixtures/mxops-gamma.txt"
+  ],
+  "cleanup": [
+    "chmod 644 \"$BUILD/opsfixtures/mxops-gamma.txt\" 2>/dev/null || true",
+    "rm -f \"$BUILD/opsfixtures/mxops-big.bin\" \"$BUILD/opsfixtures/mxops-big - Copy.bin\""
+  ],
+  "env": {"EXPLORER_UI_COPY_RATE": "10000000"},
+  "open": "$BUILD/opsfixtures",
+  "steps": [
+    {"assertRowCount": {"id": "fileTable", "equals": 5}},
+    {"clickRow": {"id": "fileTable", "title": "mxops-big.bin"}},
+    {"key": "down", "mods": ["shift"]},
+    {"key": "d", "mods": ["command"]},
+    {"waitFor": "cancelOperation", "timeoutMs": 5000},
+    {"key": "h", "mods": ["command"]},
+    {"assertAppHidden": true},
+    {"waitFor": "errorSkip", "timeoutMs": 30000},
+    {"assertAppHidden": false},
+    {"screenshot": "hidden-app-error"},
+    {"click": "errorSkip"},
+    {"assertHidden": "errorSkip"},
+    {"shell": "cd \"$BUILD/opsfixtures\" && test -e 'mxops-big - Copy.bin' && test ! -e 'mxops-gamma - Copy.txt'"}
+  ]
+}

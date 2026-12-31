@@ -38,14 +38,39 @@ import os
     var onReveal: ((URL) -> Void)?
     /// The user tried to open a symlink whose target is gone. The window that owns us says so.
     var onBrokenLink: (() -> Void)?
+    /// No application would open the item.
+    var onOpenFailed: ((FileItem) -> Void)?
 
     private static let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "Explorer", category: "browser")
+
+    /// The running load, until it has published what it will.
+    private var loading: Task<Void, Never>?
+    /// A change that waits for the quiet time after a slow listing to end.
+    private var deferred: Task<Void, Never>?
+    /// Changes are not listed before this.
+    private var quietUntil: ContinuousClock.Instant?
+
+    /// The time, and waiting for it. Tests stand in their own.
+    struct Pacing: Sendable {
+        var now: @MainActor @Sendable () -> ContinuousClock.Instant = { .now }
+        var sleep: @MainActor @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+    }
+
+    /// A listing that takes longer than this is followed by a quiet time, in which further changes
+    /// are gathered into one.
+    static let slowListing = Duration.milliseconds(300)
+    static let quietTime = Duration.seconds(1)
+
+    typealias MakeWatcher = @MainActor (URL, @escaping @Sendable (FolderWatcher.Event) -> Void) -> any FolderWatching
+
+    private let pacing: Pacing
+    private let makeWatcher: MakeWatcher
 
     /// The running load's two listing passes, cancelled when another load supersedes them.
     private var listings: [Task<Result<[FileItem], ListingError>, Never>] = []
 
     /// Watches the folder at `watchedPath`, from before it is listed.
-    private var watcher: FolderWatcher?
+    private var watcher: (any FolderWatching)?
     private var watchedPath: String?
     /// Bumped whenever the watcher is replaced or stopped, so that a late event is ignored.
     private var watch = 0
@@ -63,9 +88,14 @@ import os
         self.init(history: NavigationHistory(start: start), persists: persists)
     }
 
-    init(history: NavigationHistory, persists: Bool) {
+    init(
+        history: NavigationHistory, persists: Bool, pacing: Pacing = Pacing(),
+        makeWatcher: @escaping MakeWatcher = { FolderWatcher(folder: $0, handler: $1) }
+    ) {
         self.history = history
         self.persists = persists
+        self.pacing = pacing
+        self.makeWatcher = makeWatcher
         let saved = persists ? UserDefaults.standard.data(forKey: "sort") : nil
         sort = saved.flatMap { try? JSONDecoder().decode(FileSortDescriptor.self, from: $0) } ?? .default
         showHidden = persists && UserDefaults.standard.bool(forKey: "showHidden")
@@ -117,6 +147,9 @@ import os
         watcher = nil
         watchedPath = nil
         hasChanged = false
+        deferred?.cancel()
+        deferred = nil
+        quietUntil = nil
     }
 
     private func watchCurrentFolder() {
@@ -124,7 +157,7 @@ import os
         let watch = watch
         let folder = history.current
         // Whether it has changed or gone, the listing is what tells.
-        let watcher = FolderWatcher(folder: folder) { [weak self] _ in
+        let watcher = makeWatcher(folder) { [weak self] _ in
             Task { @MainActor in
                 // One that was on its way when the watcher was replaced says nothing.
                 guard let self, watch == self.watch else { return }
@@ -136,18 +169,52 @@ import os
         watchedPath = folder.lexicalPath
     }
 
-    /// One load at a time for changes; those that arrive meanwhile are covered by one more.
+    /// One load at a time for changes; those that arrive meanwhile are covered by one more, as are
+    /// those in the quiet time after a slow one.
     func folderChanged() {
-        if listings.isEmpty { load() } else { hasChanged = true }
+        guard listings.isEmpty else {
+            hasChanged = true
+            return
+        }
+        guard deferred == nil else { return }
+        let wait = quietUntil.map { pacing.now().duration(to: $0) } ?? .zero
+        guard wait > .zero else {
+            load(isChange: true)
+            return
+        }
+        deferred = Task { [weak self, pacing] in
+            guard (try? await pacing.sleep(wait)) != nil, !Task.isCancelled else { return }
+            self?.deferred = nil
+            self?.load(isChange: true)
+        }
+    }
+
+    /// Returns once no load is running or waiting. For tests.
+    func settle() async {
+        while let task = deferred ?? loading {
+            await task.value
+            // A cancelled or superseded task may still be the one held for a moment.
+            await Task.yield()
+        }
+    }
+
+    /// Returns once changes of the current folder are being watched for. For tests.
+    func watching() async {
+        await watcher?.started()
     }
 
     /// Lists the current folder off the main thread in two concurrent passes: names, so the folder
     /// paints quickly, and the same entries with their metadata. They are applied in that order.
+    /// A load for a change (`isChange`) publishes nothing if the listing is the one already shown;
+    /// one that was asked for is always published.
     private func load(
+        isChange: Bool = false,
         after resolving: Task<WindowState.Resolution, Never>? = nil,
         resolved: ((WindowState.Resolution) -> Void)? = nil
     ) {
         listings.forEach { $0.cancel() }
+        deferred?.cancel()
+        deferred = nil
         hasChanged = false
         generation += 1
         let generation = generation
@@ -171,13 +238,15 @@ import os
         }
 
         listings = [names, full].compactMap { $0 }
+        let started = pacing.now()
 
-        Task {
+        loading = Task {
             // A finished task holds on to its result, so let go of the handles.
             defer {
                 if generation == self.generation {
                     listings = []
-                    if hasChanged { load() }
+                    loading = nil
+                    if hasChanged { folderChanged() }
                 }
             }
             var folder = current
@@ -197,7 +266,13 @@ import os
                 onListed?(false)
             }
             let listed = await full.value
-            guard await apply(listed, of: folder, detailed: true, sortedBy: sort, generation: generation) else { return }
+            if generation == self.generation {
+                let now = pacing.now()
+                quietUntil = started.duration(to: now) > Self.slowListing ? now + Self.quietTime : nil
+            }
+            guard await apply(
+                listed, of: folder, detailed: true, sortedBy: sort, generation: generation, skipsSame: isChange
+            ) else { return }
             onListed?(true)
         }
     }
@@ -221,6 +296,7 @@ import os
             navigate(to: item.url)
         } else if !NSWorkspace.shared.open(item.url) {
             Self.log.error("could not open \(item.url.path, privacy: .private)")
+            onOpenFailed?(item)
         }
     }
 
@@ -233,10 +309,11 @@ import os
         reload()
     }
 
-    /// Publishes a listing unless a newer load has started. False if there is nothing more to do.
+    /// Publishes a listing unless a newer load has started, or, with `skipsSame`, it says nothing
+    /// new. False if there is nothing more to do.
     private func apply(
         _ result: Result<[FileItem], ListingError>, of folder: URL, detailed: Bool,
-        sortedBy used: FileSortDescriptor, generation: Int
+        sortedBy used: FileSortDescriptor, generation: Int, skipsSame: Bool = false
     ) async -> Bool {
         var listed: [FileItem] = []
         var error: ListingError?
@@ -251,6 +328,10 @@ import os
             listed = await Self.sorted(listed, by: used)
         }
         guard generation == self.generation else { return false }
+        // Whole items, so that no change that would show is missed, and both are sorted alike.
+        if skipsSame, folder == listedFolder, detailed == isDetailed, error == listingError, listed == items {
+            return error == nil
+        }
         listedFolder = folder
         isDetailed = detailed
         items = listed

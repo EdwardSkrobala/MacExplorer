@@ -2,10 +2,18 @@ import CoreServices
 import Foundation
 import os
 
+/// What says that a folder has changed. Tests stand in their own.
+public protocol FolderWatching: AnyObject, Sendable {
+    func start()
+    func stop()
+    /// Returns once changes are being reported, or cannot be.
+    func started() async
+}
+
 /// Reports changes to one folder's direct contents, using FSEvents.
 ///
 /// Neither `start()` nor `stop()` touches the filesystem on the caller's thread.
-public final class FolderWatcher: @unchecked Sendable {
+public final class FolderWatcher: FolderWatching, @unchecked Sendable {
     public enum Event: Sendable, Equatable {
         case contentsChanged
         /// The watched folder was removed or renamed, or was not there to begin with. Its coming
@@ -29,6 +37,19 @@ public final class FolderWatcher: @unchecked Sendable {
     }
 
     deinit { stop() }
+
+    /// Whether "scan below `flagged`" can mean that the listing of `folder` is out of date: it
+    /// does for the folder, a direct child, or a folder above it, but not for anything deeper, of
+    /// which a recursive stream on a large tree has plenty.
+    static func rescanConcerns(_ flagged: String, folder: String) -> Bool {
+        func trimmed(_ path: String) -> String {
+            path.count > 1 && path.hasSuffix("/") ? String(path.dropLast()) : path
+        }
+        let flagged = trimmed(flagged)
+        let folder = trimmed(folder)
+        return flagged == folder || (flagged as NSString).deletingLastPathComponent == folder
+            || folder.hasPrefix(flagged == "/" ? flagged : flagged + "/")
+    }
 
     public func start() {
         lock.withLock {
@@ -184,11 +205,11 @@ private final class Watch: @unchecked Sendable {
     private func receive(_ events: [(path: String, flags: FSEventStreamEventFlags)]) {
         if isSeeking {
             // Only what happens to the folder waited in, or directly in it, can bring the next one.
-            let rootOrDropped = FSEventStreamEventFlags(
-                kFSEventStreamEventFlagRootChanged | kFSEventStreamEventFlagMustScanSubDirs
-            )
             if events.contains(where: {
-                $0.flags & rootOrDropped != 0 || $0.path == path || $0.path == path + "/"
+                $0.flags & FSEventStreamEventFlags(kFSEventStreamEventFlagRootChanged) != 0
+                    || $0.flags & FSEventStreamEventFlags(kFSEventStreamEventFlagMustScanSubDirs) != 0
+                    && FolderWatcher.rescanConcerns($0.path, folder: path)
+                    || $0.path == path || $0.path == path + "/"
                     || ($0.path as NSString).deletingLastPathComponent == path
             }) {
                 seek()
@@ -197,8 +218,11 @@ private final class Watch: @unchecked Sendable {
         }
         var changed = false
         for (eventPath, flags) in events {
-            // Events were dropped, so anything may have changed.
-            if flags & FSEventStreamEventFlags(kFSEventStreamEventFlagMustScanSubDirs) != 0 { changed = true }
+            // Events were dropped or merged, so anything under that path may have changed.
+            if flags & FSEventStreamEventFlags(kFSEventStreamEventFlagMustScanSubDirs) != 0,
+               FolderWatcher.rescanConcerns(eventPath, folder: path) {
+                changed = true
+            }
             if flags & FSEventStreamEventFlags(kFSEventStreamEventFlagRootChanged) != 0 {
                 if isGone {
                     deliver(.folderGone)

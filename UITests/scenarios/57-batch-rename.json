@@ -1,0 +1,29 @@
+{
+  "name": "batch-rename",
+  "open": "$BUILD/opsfixtures",
+  "steps": [
+    {"assertRowCount": {"id": "fileTable", "equals": 4}},
+    {"clickRow": {"id": "fileTable", "title": "mxops-alpha.txt"}},
+    {"key": "down", "mods": ["shift"]},
+    {"key": "down", "mods": ["shift"]},
+    {"key": "f2"},
+    {"assertFocused": "batchRenameText"},
+    {"assertRowCount": {"id": "batchRenamePreview", "equals": 3}},
+    {"type": "a:b"},
+    {"assertEnabled": {"id": "batchRenameApply", "equals": false}},
+    {"screenshotScreen": "batch-rename-problem"},
+    {"key": "a", "mods": ["command"]},
+    {"type": "Trip"},
+    {"assertValue": {"id": "batchRenameText", "equals": "Trip"}},
+    {"assertEnabled": {"id": "batchRenameApply", "equals": true}},
+    {"screenshotScreen": "batch-rename"},
+    {"key": "return"},
+    {"assertRow": {"id": "fileTable", "title": "Trip_003.txt"}},
+    {"shell": "cd \"$BUILD/opsfixtures\" && test \"$(cat Trip_001.txt)\" = alpha && test \"$(cat Trip_002.txt)\" = beta && test \"$(cat Trip_003.txt)\" = gamma"},
+    {"assertFocused": "fileTable"},
+    {"key": "z", "mods": ["command"]},
+    {"assertRow": {"id": "fileTable", "title": "mxops-gamma.txt"}},
+    {"assertNoRow": {"id": "fileTable", "title": "Trip_001.txt"}},
+    {"shell": "cd \"$BUILD/opsfixtures\" && test \"$(cat mxops-alpha.txt)\" = alpha && test \"$(cat mxops-beta.txt)\" = beta && test \"$(cat mxops-gamma.txt)\" = gamma && test ! -e Trip_002.txt"}
+  ]
+}

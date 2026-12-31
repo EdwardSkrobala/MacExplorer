@@ -1,0 +1,23 @@
+{
+  "name": "progress",
+  "setup": ["mkfile 300m build/opsfixtures/mxops-big.bin"],
+  "cleanup": ["rm -f \"$BUILD/opsfixtures/mxops-big.bin\" \"$BUILD/opsfixtures/mxops-big - Copy.bin\""],
+  "env": {"EXPLORER_UI_COPY_RATE": "20000000"},
+  "open": "$BUILD/opsfixtures",
+  "steps": [
+    {"assertRowCount": {"id": "fileTable", "equals": 5}},
+    {"clickRow": {"id": "fileTable", "title": "mxops-big.bin"}},
+    {"key": "d", "mods": ["command"]},
+    {"waitFor": "cancelOperation", "timeoutMs": 5000},
+    {"assertValue": {"id": "operationTitle", "contains": "Duplicating"}},
+    {"assertValue": {"id": "operationDetail", "contains": " of "}},
+    {"assertValue": {"id": "statusWorking", "contains": "Working"}},
+    {"sleepMs": 1200},
+    {"screenshotScreen": "progress"},
+    {"click": "cancelOperation"},
+    {"assertHidden": "cancelOperation"},
+    {"assertValue": {"id": "statusWorking", "equals": ""}},
+    {"assertRowCount": {"id": "fileTable", "equals": 5}},
+    {"shell": "cd \"$BUILD/opsfixtures\" && test \"$(stat -f %z mxops-big.bin)\" = 314572800 && test ! -e 'mxops-big - Copy.bin' && test \"$(ls -A | wc -l | tr -d ' ')\" = 5"}
+  ]
+}

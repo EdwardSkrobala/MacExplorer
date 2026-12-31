@@ -15,7 +15,7 @@ It's free and open source (MIT). It's meant to grow: features get added on deman
 
 The whole project is built with [Claude Code](https://claude.com/claude-code): design, plans, code, tests and reviews. The design documents in [`docs/`](docs/) show how it was specified and decided, step by step.
 
-## Features (v0.2)
+## Features (v0.3)
 
 - **Explorer layout:** Back, Forward, **Up** and Recent locations; an address bar with clickable path segments (each with a subfolder menu) that turns into an editable path with ⌘L / Alt+D.
 - **Details table only:** Name, Date Modified, Kind, Size, plus optional Date Created, Date Added and Extension. Sort by any column, keep folders on top, reorder and resize columns. Rows match Finder's spacing and use real file icons.
@@ -24,7 +24,11 @@ The whole project is built with [Claude Code](https://claude.com/claude-code): d
 - **Hidden files** toggle (⌘⇧.), shown dimmed like Finder.
 - **Live updates:** the table refreshes as files change, keeping your selection and scroll position.
 - **Picks up where you left off:** folder, Back/Forward history, selection and scroll are restored after relaunch.
-- **Fast and small:** launches in about 0.2 s, draws a 10,000-item folder in about 0.1 s, about 45 MB of memory, 1.7 MB app. Pure AppKit, no dependencies.
+- **File operations:** move to Trash with ⌫, Delete Permanently (with confirmation), rename inline (F2), batch rename (prefix + number or date, replace text, add text, live preview), New folder, File ▸ New from templates (Text Document, Markdown, RTF, your own), Duplicate, Merge Into, Compress and Extract (zip and 7z). Copying or moving a folder onto a same-named one merges them, Explorer style.
+- **Undo everything:** ⌘Z / ⇧⌘Z for every operation; undo never deletes, it uses the Trash.
+- **Safe by design:** Replace sends the old item to the Trash; ⌫ only acts on a selection you made; system folders, your home folder and its standard folders are refused; archives can't write outside their folder.
+- **Progress and conflicts:** a progress window with Cancel for long operations, Replace / Skip / Keep Both with "do this for all", Skip / Retry / Cancel on errors.
+- **Fast and small:** launches in about 0.2 s, draws a 10,000-item folder in about 0.1 s, about 45 MB of memory, 2.8 MB app. Pure AppKit, no dependencies.
 
 ### Keyboard (Windows-style defaults)
 
@@ -37,6 +41,12 @@ The whole project is built with [Claude Code](https://claude.com/claude-code): d
 | Refresh | F5 / ⌘R |
 | Toggle sidebar | ⌃⌘S |
 | Show hidden files | ⌘⇧. |
+| Move to Trash | ⌫ / ⌘⌫ |
+| Delete permanently | ⇧⌫ / ⌥⌘⌫ |
+| Rename | F2 |
+| New folder | ⇧⌘N |
+| Duplicate | ⌘D |
+| Undo / Redo | ⌘Z / ⇧⌘Z |
 
 ## Install
 
@@ -77,8 +87,7 @@ make test     # unit tests (use this rather than plain `swift test`)
 
 ## Roadmap
 
-- **File operations (in progress):** copy, move, Trash with ⌫, permanent delete, rename and batch rename, new folder and new text document, templates, Duplicate, Merge Into, zip and 7z, full undo/redo, progress and conflict dialogs.
-- **Clipboard and drag & drop** with Finder in both directions, right-click menu, Open Terminal Here, project-folder badges (Git, Docker, Terraform…), per-folder views.
+- **Next — copy, paste and drag & drop** with Finder in both directions, right-click menu, Open Terminal Here, project-folder badges (Git, Docker, Terraform…), per-folder views.
 - **Tabs** (Explorer-style, with colours by location, pinning and reopen), **dual pane** (Total Commander style), Quick Look, Get Info with permissions, extended attributes, tags and file hashes, search with wildcards.
 - **Settings** for every key binding, a customizable toolbar with your own commands and scripts, keep-awake button, split/join large files, "which process is using this file".
 

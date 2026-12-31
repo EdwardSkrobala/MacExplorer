@@ -1,0 +1,19 @@
+{
+  "name": "operation-error",
+  "setup": ["chmod 000 build/opsfixtures/mxops-alpha.txt"],
+  "cleanup": ["chmod 644 \"$BUILD/opsfixtures/mxops-alpha.txt\" 2>/dev/null || true"],
+  "open": "$BUILD/opsfixtures",
+  "steps": [
+    {"assertRowCount": {"id": "fileTable", "equals": 4}},
+    {"clickRow": {"id": "fileTable", "title": "mxops-alpha.txt"}},
+    {"key": "d", "mods": ["command"]},
+    {"waitFor": "errorSkip"},
+    {"waitFor": "errorRetry"},
+    {"waitFor": "errorApplyToAll"},
+    {"screenshot": "operation-error"},
+    {"click": "errorCancel"},
+    {"assertHidden": "errorCancel"},
+    {"assertRowCount": {"id": "fileTable", "equals": 4}},
+    {"shell": "test ! -e \"$BUILD/opsfixtures/mxops-alpha - Copy.txt\""}
+  ]
+}

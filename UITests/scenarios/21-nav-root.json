@@ -5,8 +5,6 @@
     {"waitFor": "fileTable"},
     {"assertEnabled": {"id": "navUp", "equals": false}},
     {"assertFocused": "fileTable"},
-    {"key": "delete"},
-    {"assertValue": {"id": "addressBar", "equals": "/"}},
     {"screenshot": "nav-root"}
   ]
 }

@@ -1,0 +1,30 @@
+{
+  "name": "compress-extract",
+  "cleanup": ["rm -f \"$HOME/.Trash/mxops-gamma.zip\" 2>/dev/null || true"],
+  "open": "$BUILD/opsfixtures",
+  "steps": [
+    {"assertRowCount": {"id": "fileTable", "equals": 4}},
+    {"clickRow": {"id": "fileTable", "title": "mxops-alpha.txt"}},
+    {"key": "down", "mods": ["shift"]},
+    {"menuBar": ["File", "Compress", "Zip"]},
+    {"assertRowCount": {"id": "fileTable", "equals": 5}, "timeoutMs": 10000},
+    {"assertSelectedName": {"id": "fileTable", "contains": "Archive"}},
+    {"shell": "test -f \"$BUILD/opsfixtures/Archive.zip\""},
+    {"menuBar": ["File", "Extract"]},
+    {"assertRowCount": {"id": "fileTable", "equals": 6}, "timeoutMs": 10000},
+    {"shell": "cd \"$BUILD/opsfixtures\" && test \"$(cat Archive/mxops-alpha.txt)\" = alpha && test \"$(cat Archive/mxops-beta.txt)\" = beta && test \"$(ls -A Archive | wc -l | tr -d ' ')\" = 2"},
+    {"screenshot": "extracted"},
+    {"clickRow": {"id": "fileTable", "title": "mxops-gamma.txt"}},
+    {"menuBar": ["File", "Compress", "Zip"]},
+    {"assertRowCount": {"id": "fileTable", "equals": 7}, "timeoutMs": 10000},
+    {"assertSelectedName": {"id": "fileTable", "contains": "mxops-gamma"}},
+    {"shell": "test -f \"$BUILD/opsfixtures/mxops-gamma.zip\""},
+    {"key": "z", "mods": ["command"]},
+    {"assertRowCount": {"id": "fileTable", "equals": 6}, "timeoutMs": 10000},
+    {"shell": "test ! -e \"$BUILD/opsfixtures/mxops-gamma.zip\""},
+    {"clickRow": {"id": "fileTable", "title": "mxops-folder"}},
+    {"menuBar": ["File", "Compress", "7z"]},
+    {"assertRowCount": {"id": "fileTable", "equals": 7}, "timeoutMs": 10000},
+    {"shell": "/usr/bin/bsdtar -t -f \"$BUILD/opsfixtures/mxops-folder.7z\" | grep -q 'mxops-folder/inside.txt'"}
+  ]
+}

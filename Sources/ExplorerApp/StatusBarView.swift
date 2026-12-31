@@ -7,6 +7,7 @@ final class StatusBarView: NSVisualEffectView {
 
     private let items = StatusBarView.label("statusItems")
     private let selection = StatusBarView.label("statusSelection")
+    private let working = StatusBarView.label("statusWorking")
     private let free = StatusBarView.label("statusFree")
     private var folder: URL?
     /// Bumped by every free-space read, so a slow one cannot overwrite a newer one.
@@ -23,11 +24,11 @@ final class StatusBarView: NSVisualEffectView {
 
         let separator = NSBox()
         separator.boxType = .separator
-        for view in [separator, items, selection, free] {
+        for view in [separator, items, selection, working, free] {
             view.translatesAutoresizingMaskIntoConstraints = false
             addSubview(view)
         }
-        for label in [items, selection, free] {
+        for label in [items, selection, working, free] {
             label.centerYAnchor.constraint(equalTo: centerYAnchor).isActive = true
         }
         NSLayoutConstraint.activate([
@@ -36,7 +37,8 @@ final class StatusBarView: NSVisualEffectView {
             separator.trailingAnchor.constraint(equalTo: trailingAnchor),
             items.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
             selection.leadingAnchor.constraint(equalTo: items.trailingAnchor, constant: 24),
-            selection.trailingAnchor.constraint(lessThanOrEqualTo: free.leadingAnchor, constant: -24),
+            selection.trailingAnchor.constraint(lessThanOrEqualTo: working.leadingAnchor, constant: -24),
+            working.trailingAnchor.constraint(equalTo: free.leadingAnchor, constant: -24),
             free.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
         ])
     }
@@ -57,7 +59,16 @@ final class StatusBarView: NSVisualEffectView {
         return label
     }
 
-    func showItemCount(_ count: Int) {
+    func showWorking(_ isWorking: Bool) {
+        working.stringValue = isWorking ? "Working\u{2026}" : ""
+    }
+
+    /// Nil shows nothing, as for a folder that could not be listed.
+    func showItemCount(_ count: Int?) {
+        guard let count else {
+            items.stringValue = ""
+            return
+        }
         items.stringValue = count == 1 ? "1 item" : "\(count.formatted()) items"
     }
 

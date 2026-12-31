@@ -2,6 +2,8 @@
 public enum Command: String, Sendable, Codable, CaseIterable, CodingKeyRepresentable {
     case goBack, goForward, goUp, openSelection, editAddress, refresh
     case toggleSidebar, toggleHiddenFiles
+    case moveToTrash, deletePermanently, rename, newFolder, newTextDocument, duplicate, undo, redo
+    case compress, extract, mergeInto
     // later milestones append cases; never reorder/rename (persisted)
 }
 
@@ -58,6 +60,17 @@ public struct KeyBindings: Sendable, Codable, Equatable {
         .refresh: [KeyChord(key: "f5"), KeyChord(key: "r", modifiers: .command)],
         .toggleSidebar: [KeyChord(key: "s", modifiers: [.control, .command])],
         .toggleHiddenFiles: [KeyChord(key: ".", modifiers: [.command, .shift])],
+        .moveToTrash: [KeyChord(key: "delete"), KeyChord(key: "delete", modifiers: .command)],
+        .deletePermanently: [
+            KeyChord(key: "delete", modifiers: [.option, .command]), KeyChord(key: "delete", modifiers: .shift),
+        ],
+        .rename: [KeyChord(key: "f2")],
+        .newFolder: [KeyChord(key: "n", modifiers: [.shift, .command])],
+        .duplicate: [KeyChord(key: "d", modifiers: .command)],
+        .undo: [KeyChord(key: "z", modifiers: .command)],
+        .redo: [KeyChord(key: "z", modifiers: [.shift, .command])],
+        // Unbound, but listed, so that the defaults equal what decoding them gives.
+        .newTextDocument: [], .compress: [], .extract: [], .mergeInto: [],
     ])
 
     private init(chords: [Command: [KeyChord]]) {

@@ -11,8 +11,6 @@
     {"assertValue": {"id": "addressBar", "equals": "$FIXTURES/Alpha/Nested"}},
     {"click": "navForward"},
     {"assertValue": {"id": "addressBar", "equals": "$FIXTURES/Alpha"}},
-    {"key": "delete"},
-    {"assertValue": {"id": "addressBar", "equals": "$FIXTURES/Alpha"}},
     {"key": "[", "mods": ["command"]},
     {"assertValue": {"id": "addressBar", "equals": "$FIXTURES/Alpha/Nested"}},
     {"screenshot": "nav"}
