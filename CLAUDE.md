@@ -1,4 +1,8 @@
-# Explorer (Windows 11–style file manager for macOS)
+# MacExplorer — Claude Code rules
+
+**Shared project rules live in `AGENTS.md`** (toolchain, layout, safety invariants, workflow, release). Read it first; this file adds only what is specific to Claude Code. The same repo is also developed with a local model (Qwen3-Coder via a VS Code client), so:
+- Start each session from `docs/HANDOFF.md`, and update and commit it at the end of each task or session. The `.superpowers/sdd/` ledgers are local scratch the other agent can't rely on.
+- Don't assume earlier work was done by Claude. Verify with `git log` and the checks in `AGENTS.md`.
 
 ## Model routing (mandatory)
 
@@ -22,4 +26,4 @@
 
 ## Toolchain notes
 
-- Command Line Tools only (no Xcode). Always run tests via `make test` — it adds the -F/rpath flags Swift Testing needs; plain `swift test` fails.
+See `AGENTS.md` (always `make test`, never plain `swift test`).

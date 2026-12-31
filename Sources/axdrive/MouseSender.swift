@@ -13,6 +13,23 @@ enum MouseSender {
         }
     }
 
+    /// A click of the middle button, or of the left one with Command held.
+    static func openClick(_ point: CGPoint, middle: Bool) throws {
+        try restoringPointer {
+            try post(.mouseMoved, point)
+            for type in middle ? [CGEventType.otherMouseDown, .otherMouseUp] : [.leftMouseDown, .leftMouseUp] {
+                guard let event = CGEvent(
+                    mouseEventSource: nil, mouseType: type, mouseCursorPosition: point,
+                    mouseButton: middle ? .center : .left
+                ) else { throw ScenarioError("cannot create a mouse event") }
+                event.flags = middle ? [] : .maskCommand
+                event.setIntegerValueField(.mouseEventClickState, value: 1)
+                event.post(tap: .cghidEventTap)
+                usleep(30_000)
+            }
+        }
+    }
+
     /// With `via`, the drag first rests there for `holdMs`, long enough to spring a folder open.
     static func drag(from start: CGPoint, via: CGPoint? = nil, holdMs: Int = 0, to end: CGPoint) throws {
         try restoringPointer {

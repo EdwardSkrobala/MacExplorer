@@ -20,43 +20,30 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
     private let navBar: NavBarView
     private let dispatcher = CommandDispatcher(bindings: .defaults)
     private var keyMonitor: Any?
-    private let state: BrowserState
-    private let fileTable: FileTableViewController
+    private var model: TabModel
+    /// Those of the tabs that have been shown or moved here; the others are made when first shown.
+    private var contents: [UUID: TabContent] = [:]
+    /// The selected tab's, set before anything asks for it.
+    private var shown: TabContent!
+    private var state: BrowserState { shown.state }
+    private var fileTable: FileTableViewController { shown.table }
+    private let tableHolder = NSView()
     private let sidebar: SidebarViewController
     private let split: SidebarSplit
     private let statusBar = StatusBarView()
     private let sizer = SelectionSizer()
     private let volumes = VolumeMonitor()
-    private let operations: OperationsController
-    private let keepAwake: KeepAwake
-    private let templates: TemplatesMenu?
-    private let terminal: TerminalLauncher
+    private unowned let manager: WindowManager
+    private var operations: OperationsController { manager.operations }
+    private var keepAwake: KeepAwake { manager.keepAwake }
+    private var templates: TemplatesMenu? { manager.templates }
+    private var terminal: TerminalLauncher { manager.terminal }
     private var isShowingAlert = false
-    /// Told once the window has closed; the app goes on without it.
-    var onClose: (() -> Void)?
-    /// Nil if where we are is neither restored nor saved.
-    private let saver: WindowStateSaver?
-    /// The bookmark of the folder at `path`, made off the main thread as soon as we are there.
-    private var bookmark: (path: String, data: Data?)?
-
-    /// Starts in `open`, or else where the last run left off, or else at home.
-    init(
-        open: URL?, persists: Bool, operations: OperationsController, keepAwake: KeepAwake,
-        saver: WindowStateSaver? = nil,
-        templates: TemplatesMenu? = nil, terminal: TerminalLauncher = TerminalLauncher()
-    ) {
-        self.templates = templates
-        self.terminal = terminal
-        self.saver = saver
-        self.operations = operations
-        self.keepAwake = keepAwake
-        let saved = saver?.load()
-        var history = saved?.history ?? NavigationHistory(start: open ?? .homeDirectory)
-        if let open { history.visit(open) }
-        state = BrowserState(history: history, persists: persists)
-        fileTable = FileTableViewController(state: state, persists: persists)
-        sidebar = SidebarViewController(persists: persists)
-        split = SidebarSplit(sidebar: sidebar.view, content: fileTable.view, persists: persists)
+    init(manager: WindowManager, tabs: TabModel, contents: [TabContent]) {
+        self.manager = manager
+        model = tabs
+        sidebar = SidebarViewController(persists: manager.persists)
+        split = SidebarSplit(sidebar: sidebar.view, content: tableHolder, persists: manager.persists)
         navBar = NavBarView(addressBar: addressBar)
         let window = BrowserWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1000, height: 650),
@@ -67,98 +54,313 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         window.isReleasedWhenClosed = false
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
+        // The tab strip moves it; see there.
+        window.isMovable = false
         window.minSize = NSSize(width: 640, height: 400)
         super.init(window: window)
         shouldCascadeWindows = false
         window.delegate = self
 
         layoutViews(in: window)
-        showLocation()
-        state.onChange = { [weak self] in
-            self?.bookmarkLocation()
-            self?.saver?.scheduleSave()
-            self?.showLocation()
-            self?.fileTable.update()
-            self?.showItemCount()
+        for content in contents {
+            self.contents[content.id] = content
+            wire(content)
         }
-        state.onReveal = { [weak self] in self?.fileTable.select($0) }
-        state.onBrokenLink = { [weak self] in self?.showBrokenLinkAlert() }
-        state.onOpenFailed = { [weak self] in self?.showOpenFailedAlert($0) }
-        setUpFileOperations()
+        setUpStrip()
         setUpClipboardAndMenus()
-        fileTable.confirmOpen = { [weak self] in self?.confirmOpening($0, proceed: $1) }
         setUpStatusBar()
         setUpCommands()
-        if let bench = BenchProbe() {
-            bench.navigate = { [weak state] in state?.navigate(to: $0) }
-            state.onListed = { [weak window] detailed in
+        showKeepAwake()
+        showWorking(operations.runningCount > 0)
+    }
+
+    // MARK: - Tabs
+
+    var tabCount: Int { model.tabs.count }
+    var tabIDs: [UUID] { model.tabs.map(\.id) }
+
+    /// Puts the selected tab's list in the window, watching its folder and no other.
+    func showActiveTab(bench: BenchProbe? = nil) {
+        guard let tab = model.active, let window else { return }
+        let content = contents[tab.id] ?? {
+            let new = TabContent(tab: tab, history: nil, persists: manager.persists, views: manager.views)
+            contents[tab.id] = new
+            wire(new)
+            return new
+        }()
+        guard content !== shown else { return showLocation() }
+        let previous = shown
+        if let previous {
+            window.makeFirstResponder(nil)
+            previous.table.leaveScreen()
+            previous.state.suspend()
+            previous.table.view.removeFromSuperview()
+        }
+        shown = content
+        let view = content.table.view
+        view.frame = tableHolder.bounds
+        view.autoresizingMask = [.width, .height]
+        tableHolder.addSubview(view)
+        if let previous, previous.state !== content.state {
+            // App-wide settings, which each tab keeps a copy of.
+            content.state.suspend()
+            content.state.defaultSort = previous.state.defaultSort
+            content.state.showHidden = previous.state.showHidden
+            content.table.adoptViewOptions(from: previous.table)
+        }
+        if let bench {
+            bench.navigate = { [weak state = content.state] in state?.navigate(to: $0) }
+            content.state.onListed = { [weak window] detailed in
                 if let window { bench.listed(detailed: detailed, in: window) }
             }
         }
-        saver?.snapshot = { [weak self] in self?.windowState }
-        fileTable.onScroll = { [weak saver] in saver?.scheduleSave() }
-        if let saved, open == nil {
-            bookmark = (saved.path, saved.bookmark)
-            resume(saved)
+        if content.isStarted {
+            content.state.activate()
+            content.table.update()
+            content.table.redrawCut()
         } else {
-            bookmarkLocation()
-            saver?.scheduleSave()
-            state.reload()
+            content.state.activate(reloading: false)
+            content.start()
         }
-        loadRootName()
+        bookmarkLocation(of: content)
+        showLocation()
+        showItemCount()
+        sizer.forget()
+        sizer.show(content.table.selectedItems, isUsers: content.table.isSelectionUsers)
+        content.table.focus()
+        manager.scheduleSave()
     }
+
+    /// Everything a tab's model and list tell or ask the window.
+    private func wire(_ content: TabContent) {
+        let state = content.state
+        let table = content.table
+        state.onChange = { [weak self, weak content] in
+            guard let self, let content else { return }
+            bookmarkLocation(of: content)
+            manager.scheduleSave()
+            if content.table.isViewLoaded { content.table.update() }
+            if content === shown {
+                showLocation()
+                showItemCount()
+            } else {
+                showStrip()
+            }
+        }
+        state.onReveal = { [weak table] in table?.select($0) }
+        state.onBrokenLink = { [weak self] in self?.showBrokenLinkAlert() }
+        state.onOpenFailed = { [weak self] in self?.showOpenFailedAlert($0) }
+        table.confirmOpen = { [weak self] in self?.confirmOpening($0, proceed: $1) }
+        table.onSelectionChange = { [weak self, weak content] in
+            guard let self, let content, content === shown else { return }
+            sizer.show($0, isUsers: content.table.isSelectionUsers)
+            manager.scheduleSave()
+        }
+        table.onScroll = { [weak self] in self?.manager.scheduleSave() }
+        table.holdsFocusElsewhere = { [weak self] in
+            guard let self else { return false }
+            return addressBar.isEditing || sidebar.keepsFocus
+        }
+        // What a tab asks for acts in that tab.
+        let act: (@escaping (OperationsTarget) -> Void) -> Void = { [weak self, weak state, weak table] work in
+            guard let window = self?.window, let state, let table else { return }
+            work(OperationsTarget(window: window, table: table, state: state))
+        }
+        let operations = operations
+        table.onRename = { url, typed in act { operations.applyRename($0, of: url, to: typed) } }
+        table.onUndo = { act { operations.undo($0) } }
+        table.onRedo = { act { operations.redo($0) } }
+        table.undoTitle = { [weak operations] in operations?.undoTitle }
+        table.redoTitle = { [weak operations] in operations?.redoTitle }
+        let clipboard = operations.clipboard
+        table.isCut = { [weak clipboard] in clipboard?.isCut($0) ?? false }
+        table.onDrop = { plan in act { operations.drop(plan, $0) } }
+        table.onEscape = { [weak clipboard] in clipboard?.endCut() }
+        table.onCommand = { [weak self] in self?.run($0) }
+        table.canRun = { [weak self] in self?.isAvailable($0) ?? false }
+        table.makeContextMenu = { [weak self] items in
+            guard let self else { return nil }
+            let builder = contextMenuBuilder
+            let current = shown.state.history.current
+            return items.isEmpty ? builder.backgroundMenu(in: current) : builder.itemMenu(for: items, in: current)
+        }
+        table.onOpenInTab = { [weak self] in self?.openTab($0) }
+        table.onOpenInWindow = { [weak self] in self?.manager.newWindow(at: $0) }
+    }
+
+    /// A folder opened in a new tab, which stays behind unless asked for.
+    func openTab(_ folder: URL, activate: Bool = false) {
+        model.insert(WindowManager.tab(at: folder), activate: activate)
+        activate ? showActiveTab() : showStrip()
+        manager.scheduleSave()
+    }
+
+    /// Adds a tab that was elsewhere or closed, and shows it.
+    func insert(_ tab: Tab, content: TabContent?, at index: Int?) {
+        model.insert(tab, at: index)
+        if let content {
+            contents[content.id] = content
+            wire(content)
+        }
+        showActiveTab()
+        showStrip()
+    }
+
+    /// Takes a tab out, leaving the window showing another if it has one.
+    func detach(_ id: UUID) -> (Tab, TabContent?)? {
+        syncPlaces()
+        let content = contents[id]
+        if content != nil, content === shown {
+            window?.makeFirstResponder(nil)
+            content?.table.leaveScreen()
+        }
+        guard let tab = model.remove(id) else { return nil }
+        contents[id] = nil
+        content?.state.suspend()
+        if content != nil, content === shown, !model.tabs.isEmpty {
+            showActiveTab()
+        } else {
+            showStrip()
+        }
+        manager.scheduleSave()
+        return (tab, content)
+    }
+
+    func move(_ id: UUID, to index: Int) {
+        model.move(id, to: index)
+        showStrip()
+        manager.scheduleSave()
+    }
+
+    private func closeTab(_ id: UUID) {
+        guard window?.attachedSheet == nil, let tab = model[id] else { return }
+        guard !tab.isPinned else { return NSSound.beep() }
+        // The window goes with its last tab, and is recorded as a window.
+        guard model.tabs.count > 1 else {
+            window?.close()
+            return
+        }
+        if let (closedTab, _) = detach(id) { manager.record(.tab(closedTab)) }
+    }
+
+    private func select(_ change: (inout TabModel) -> Void) {
+        guard window?.attachedSheet == nil else { return }
+        change(&model)
+        showActiveTab()
+        showStrip()
+    }
+
+    private func duplicate(_ id: UUID) {
+        guard window?.attachedSheet == nil else { return }
+        syncPlaces()
+        let history = contents[id]?.state.history
+        guard let copy = model.duplicate(id) else { return }
+        if let history {
+            let content = TabContent(tab: copy, history: history, persists: manager.persists, views: manager.views)
+            contents[copy.id] = content
+            wire(content)
+        }
+        showActiveTab()
+        showStrip()
+    }
+
+    private func setUpStrip() {
+        tabStrip.onSelect = { [weak self] id in
+            if self?.model.active?.id != id { self?.select { $0.select(id) } }
+        }
+        tabStrip.onClose = { [weak self] in self?.closeTab($0) }
+        tabStrip.onNew = { [weak self] in self?.run(.newTab) }
+        tabStrip.onDragEnded = { [weak self] id, point in
+            guard let self, window?.attachedSheet == nil else { return }
+            manager.drop(id, from: self, at: point)
+        }
+        tabStrip.makeMenu = { [weak self] in self?.tabMenu($0) }
+    }
+
+    private func tabMenu(_ id: UUID) -> NSMenu? {
+        guard window?.attachedSheet == nil, let tab = model[id] else { return nil }
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        menu.addItem(ActionMenuItem("Duplicate Tab") { [weak self] in self?.duplicate(id) })
+        menu.addItem(ActionMenuItem(tab.isPinned ? "Unpin Tab" : "Pin Tab") { [weak self] in
+            self?.model.setPinned(!tab.isPinned, id)
+            self?.showStrip()
+            self?.manager.scheduleSave()
+        })
+        let colours = NSMenu()
+        colours.autoenablesItems = false
+        let choices: [(String, TabColorChoice)] = [("Automatic", .automatic)]
+            + TabColor.allCases.map { ($0.name, .manual($0)) } + [("None", .off)]
+        for (title, choice) in choices {
+            let item = ActionMenuItem(title) { [weak self] in
+                self?.model.setColor(choice, id)
+                self?.showStrip()
+                self?.manager.scheduleSave()
+            }
+            item.state = tab.color == choice ? .on : .off
+            colours.addItem(item)
+        }
+        menu.addItem(withTitle: "Colour", action: nil, keyEquivalent: "").submenu = colours
+        menu.addItem(.separator())
+        menu.addItem(ActionMenuItem("Close Tab", enabled: !tab.isPinned) { [weak self] in self?.closeTab(id) })
+        let others = model.tabs.contains { $0.id != id && !$0.isPinned }
+        menu.addItem(ActionMenuItem("Close Other Tabs", enabled: others) { [weak self] in
+            guard let self else { return }
+            for other in model.tabs where other.id != id && !other.isPinned { closeTab(other.id) }
+            select { $0.select(id) }
+        })
+        return menu
+    }
+
+    private func folder(of tab: Tab) -> URL {
+        contents[tab.id]?.state.history.current ?? URL(filePath: tab.place.path, directoryHint: .isDirectory)
+    }
+
+    func showStrip() {
+        tabStrip.show(model.tabs.map { tab in
+            let folder = folder(of: tab)
+            let color: TabColor? = switch tab.color {
+            case .automatic: manager.automaticColor(for: folder)
+            case .off: nil
+            case .manual(let chosen): chosen
+            }
+            return TabStripItem(
+                id: tab.id, title: folder.folderTitle(rootName: navBar.rootName), isPinned: tab.isPinned,
+                color: color, isSelected: tab.id == model.active?.id
+            )
+        })
+    }
+
+    func stripContains(_ point: NSPoint) -> Bool { tabStrip.contains(screenPoint: point) }
+
+    func stripIndex(at point: NSPoint, excluding id: UUID) -> Int { tabStrip.index(atScreen: point, excluding: id) }
 
     // MARK: - Where we were
 
-    private func resume(_ saved: WindowState) {
-        // Kept from the start, so that quitting before the folder is listed loses nothing.
-        fileTable.restore(saved)
-        let home = URL.homeDirectory
-        // Detached, so that it starts while the main thread is still busy launching.
-        let resolving = Task.detached(priority: .userInitiated) {
-            WindowState.resolveFolder(path: saved.path, bookmark: saved.bookmark, home: home)
-        }
-        state.resume(resolving) { [weak self] resolution in
-            var place: WindowState? = saved
-            switch resolution {
-            case .saved: break
-            case .moved(let url): place?.relocate(from: URL(filePath: saved.path, directoryHint: .isDirectory), to: url)
-            case .fallback: place = nil
-            }
-            self?.fileTable.restore(place)
-        }
+    private func syncPlaces() {
+        for (id, content) in contents { model.setPlace(content.place, id) }
     }
 
-    private var windowState: WindowState {
-        let place = fileTable.place
-        let path = state.history.current.lexicalPath
-        return WindowState(
-            history: state.history, bookmark: bookmark?.path == path ? bookmark?.data : nil,
-            selection: place.selection, scroll: place.scroll
-        )
+    var snapshot: WorkspaceState.Window {
+        syncPlaces()
+        return .init(tabs: model, frame: window?.frame)
     }
 
-    private func bookmarkLocation() {
-        let folder = state.history.current
+    private func bookmarkLocation(of content: TabContent) {
+        let folder = content.state.history.current
         let path = folder.lexicalPath
-        guard saver != nil, bookmark?.path != path else { return }
-        bookmark = (path, nil)
-        Task {
+        guard content.bookmark?.path != path else { return }
+        content.bookmark = (path, nil)
+        Task { [weak self, weak content] in
             let data = await Self.bookmarkData(of: folder)
-            guard bookmark?.path == path else { return }
-            bookmark = (path, data)
-            saver?.scheduleSave()
+            guard let content, content.bookmark?.path == path else { return }
+            content.bookmark = (path, data)
+            self?.manager.scheduleSave()
         }
     }
 
     @concurrent private static func bookmarkData(of folder: URL) async -> Data? {
         try? folder.bookmarkData()
-    }
-
-    /// Writes where we are now, without waiting.
-    func saveState() {
-        saver?.saveNow()
-        fileTable.saveViews()
     }
 
     /// The startup volume's name is read from disk, so it arrives after the window does.
@@ -181,13 +383,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
 
     private func setUpStatusBar() {
         sizer.onChange = { [weak self] in self?.statusBar.showSelection($0) }
-        fileTable.onSelectionChange = { [weak self] in
-            guard let self else { return }
-            sizer.show($0, isUsers: fileTable.isSelectionUsers)
-            saver?.scheduleSave()
-        }
         // Before `onChange`, so the free space is read at the new path.
-        volumes.onRename = { [weak self] in self?.state.relocate(from: $0, to: $1) }
+        volumes.onRename = { [weak self] old, new in
+            self?.contents.values.forEach { $0.relocate(from: old, to: new) }
+        }
         volumes.onChange = { [weak self] _ in
             self?.statusBar.refreshFreeSpace()
             self?.addressBar.reread()
@@ -196,9 +395,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
 
     private func showItemCount() {
         // Nothing to count until something has been listed.
-        if state.listedFolder != nil {
-            statusBar.showItemCount(state.listingError == nil ? state.items.count : nil)
-        }
+        statusBar.showItemCount(state.listedFolder != nil && state.listingError == nil ? state.items.count : nil)
     }
 
     private func setUpCommands() {
@@ -219,11 +416,6 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         addressBar.onRevealFile = { [weak self] in self?.state.reveal($0) }
         addressBar.onFocusContent = { [weak self] in self?.fileTable.focus() }
         addressBar.showsHidden = { [weak self] in self?.state.showHidden ?? false }
-        fileTable.holdsFocusElsewhere = { [weak self] in
-            guard let self else { return false }
-            return addressBar.isEditing || sidebar.keepsFocus
-        }
-
         dispatcher.handlers = [
             .goBack: { [weak self] in self?.state.goBack() },
             .goForward: { [weak self] in self?.state.goForward() },
@@ -262,10 +454,26 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
             .invertSelection: { [weak self] in self?.fileTable.invertSelection() },
             .openTerminal: { [weak self] in self?.openTerminalHere() },
             .keepAwake: { [weak self] in self?.keepAwake.toggle() },
+            .newTab: { [weak self] in self?.openTab(.homeDirectory, activate: true) },
+            .closeTab: { [weak self] in if let id = self?.model.active?.id { self?.closeTab(id) } },
+            .newWindow: { [weak self] in self?.manager.newWindow() },
+            .nextTab: { [weak self] in self?.select { $0.selectNext() } },
+            .previousTab: { [weak self] in self?.select { $0.selectPrevious() } },
+            .reopenClosed: { [weak self] in self?.manager.reopenClosed() },
+            .openInNewWindow: { [weak self] in
+                if let folder = self?.fileTable.selectedFolder { self?.manager.newWindow(at: folder) }
+            },
         ]
+        let numbered: [Command] = [
+            .goToTab1, .goToTab2, .goToTab3, .goToTab4, .goToTab5, .goToTab6, .goToTab7, .goToTab8, .goToLastTab,
+        ]
+        for (index, command) in numbered.enumerated() {
+            dispatcher.handlers[command] = { [weak self] in self?.select { $0.selectNumber(index + 1) } }
+        }
         dispatcher.isAvailable = { [weak self] in self?.isAvailable($0) ?? false }
         dispatcher.worksWhileTyping = { [weak self] command in
-            command == .editAddress && self?.addressBar.isEditing == false
+            if [.nextTab, .previousTab].contains(command) { return true }
+            return command == .editAddress && self?.addressBar.isEditing == false
         }
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, let window else { return event }
@@ -281,10 +489,14 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         }
     }
 
-    private func showKeepAwake() {
+    func showKeepAwake() {
         navBar.update(keepAwake)
         statusBar.showAwake(keepAwake.isOn)
     }
+
+    func showWorking(_ isWorking: Bool) { statusBar.showWorking(isWorking) }
+
+    func redrawCut() { fileTable.redrawCut() }
 
     // MARK: - File operations
 
@@ -296,26 +508,17 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         if let target { work(target) }
     }
 
-    private func setUpFileOperations() {
-        // The app's, not the window's: a new window shows it as it stands.
-        keepAwake.onChange = { [weak self] in self?.showKeepAwake() }
-        showKeepAwake()
-        operations.onBusyChange = { [weak statusBar] in statusBar?.showWorking($0) }
-        fileTable.onRename = { [weak self] url, typed in
-            self?.withTarget { self?.operations.applyRename($0, of: url, to: typed) }
-        }
-        fileTable.onUndo = { [weak self] in self?.withTarget { self?.operations.undo($0) } }
-        fileTable.onRedo = { [weak self] in self?.withTarget { self?.operations.redo($0) } }
-        fileTable.undoTitle = { [weak operations] in operations?.undoTitle }
-        fileTable.redoTitle = { [weak operations] in operations?.redoTitle }
-    }
-
     /// Whether a command makes sense right now. Those on the selected files need the table to have
     /// focus, and those not yet built are never available.
     private func isAvailable(_ command: Command) -> Bool {
         switch command {
         case .openSelection:
             fileTable.isFocused
+        case .openInNewWindow:
+            fileTable.isFocused && window?.attachedSheet == nil && fileTable.selectedFolder != nil
+        case .newTab, .closeTab, .newWindow, .nextTab, .previousTab, .reopenClosed, .goToTab1, .goToTab2,
+             .goToTab3, .goToTab4, .goToTab5, .goToTab6, .goToTab7, .goToTab8, .goToLastTab:
+            window?.attachedSheet == nil
         // Under a sheet the table keeps focus, and the menu's keys would still reach it.
         case .moveToTrash, .deletePermanently, .duplicate, .rename, .undo, .redo:
             fileTable.isFocused && window?.attachedSheet == nil
@@ -355,30 +558,18 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
     // MARK: - Clipboard and context menus
 
     private func setUpClipboardAndMenus() {
-        let clipboard = operations.clipboard
-        fileTable.isCut = { [weak clipboard] in clipboard?.isCut($0) ?? false }
-        clipboard.onCutChange = { [weak fileTable] in fileTable?.redrawCut() }
         NotificationCenter.default.addObserver(
             self, selector: #selector(refreshClipboard), name: NSApplication.didBecomeActiveNotification, object: nil
         )
         let drop: (FileDrop.Plan) -> Void = { [weak self] plan in
             self?.withTarget { self?.operations.drop(plan, $0) }
         }
-        fileTable.onDrop = drop
         sidebar.onDrop = drop
         addressBar.onDrop = drop
-        fileTable.onEscape = { [weak clipboard] in clipboard?.endCut() }
-        fileTable.onCommand = { [weak self] in self?.run($0) }
-        fileTable.canRun = { [weak self] in self?.isAvailable($0) ?? false }
-        fileTable.makeContextMenu = { [weak self] items in
-            guard let self else { return nil }
-            let builder = contextMenuBuilder
-            let current = state.history.current
-            return items.isEmpty ? builder.backgroundMenu(in: current) : builder.itemMenu(for: items, in: current)
-        }
         addressBar.onOpenTerminal = { [weak self] in self?.openTerminal($0) }
         addressBar.onCopyPath = { [weak self] in self?.copyPaths([$0], quoted: true) }
         NSApp.registerServicesMenuSendTypes([.fileURL], returnTypes: [])
+        loadRootName()
     }
 
     @objc private func refreshClipboard() {
@@ -388,6 +579,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
     private var contextMenuBuilder: ContextMenuBuilder {
         ContextMenuBuilder(
             run: { [weak self] in self?.run($0) },
+            openInTabs: { [weak self] in $0.forEach { self?.openTab($0) } },
+            openInWindows: { [weak self] in $0.forEach { self?.manager.newWindow(at: $0) } },
             isAvailable: { [weak self] command in
                 guard let self else { return false }
                 // These take something away, so only what the user selected will do.
@@ -466,6 +659,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         if isAvailable(command) { dispatcher.handlers[command]?() }
     }
 
+    @objc func menuNewTab(_ sender: Any?) { run(.newTab) }
+    @objc func menuCloseTab(_ sender: Any?) { run(.closeTab) }
     @objc func menuNewFolder(_ sender: Any?) { run(.newFolder) }
     @objc func menuNewTextDocument(_ sender: Any?) { run(.newTextDocument) }
     @objc func menuPasteMove(_ sender: Any?) { run(.pasteMove) }
@@ -541,7 +736,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         return true
     }
 
+    func windowDidMove(_ notification: Notification) { manager.scheduleSave() }
+
+    func windowDidEndLiveResize(_ notification: Notification) { manager.scheduleSave() }
+
     func windowDidBecomeKey(_ notification: Notification) {
+        manager.scheduleSave()
         statusBar.setRefreshesPeriodically(true)
     }
 
@@ -550,17 +750,18 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
     }
 
     func windowWillClose(_ notification: Notification) {
-        fileTable.stopReading()
+        // Recorded while the tabs can still say where they are.
+        manager.windowWillClose(self)
+        for content in contents.values {
+            content.table.stopReading()
+            content.state.suspend()
+        }
         NotificationCenter.default.removeObserver(self, name: NSApplication.didBecomeActiveNotification, object: nil)
-        saveState()
         statusBar.setRefreshesPeriodically(false)
         sizer.cancel()
-        state.stopWatching()
         sidebar.stopWatching()
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
         keyMonitor = nil
-        saver?.snapshot = nil
-        onClose?()
     }
 
     /// One alert, however many broken links were opened at once.
@@ -597,7 +798,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         // Display names need a metadata fetch, which the main thread must not do.
         let title = folder.folderTitle(rootName: navBar.rootName)
         window?.title = title
-        tabStrip.title = title
+        showStrip()
         addressBar.show(folder)
         sidebar.highlight(folder)
         statusBar.show(folder)

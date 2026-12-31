@@ -24,6 +24,8 @@ final class ActionMenuItem: NSMenuItem {
 /// The file table's context menus: one for the selected items, one for the folder's background.
 @MainActor struct ContextMenuBuilder {
     var run: (Command) -> Void
+    var openInTabs: (_ folders: [URL]) -> Void
+    var openInWindows: (_ folders: [URL]) -> Void
     var isAvailable: (Command) -> Bool
     var compress: (ArchiveFormat) -> Void
     var canPaste: () -> Bool
@@ -69,6 +71,10 @@ final class ActionMenuItem: NSMenuItem {
         let urls = items.map(\.url)
         let folder = items.count == 1 && items[0].isDirectory ? items[0].url : nil
         command("Open", .openSelection, to: menu)
+        if items.allSatisfy(\.isDirectory) {
+            add("Open in New Tab", to: menu) { [openInTabs] in openInTabs(urls) }
+            add("Open in New Window", to: menu) { [openInWindows] in openInWindows(urls) }
+        }
         if !items.contains(where: \.isDirectory) { submenu("Open With", openWithMenu(for: urls), to: menu) }
         add(folder == nil ? "Open Terminal Here" : "Open in Terminal", to: menu) { [openTerminal] in
             openTerminal(folder ?? current)

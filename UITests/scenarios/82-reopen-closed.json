@@ -1,0 +1,196 @@
+{
+  "name": "reopen-closed",
+  "open": "$BUILD/tabs-82",
+  "env": {
+    "EXPLORER_STATE_SUITE": "local.explorer.uitest.tabs"
+  },
+  "setup": [
+    "defaults delete local.explorer.uitest.tabs 2>/dev/null || true",
+    "rm -rf '$BUILD/tabs-82' && mkdir -p '$BUILD/tabs-82/mx-alpha/mx-deep' '$BUILD/tabs-82/mx-beta' && echo f > '$BUILD/tabs-82/mx-file.txt' && echo a > '$BUILD/tabs-82/mx-alpha/mx-deep/in.txt'"
+  ],
+  "cleanup": [
+    "rm -rf '$BUILD/tabs-82'",
+    "defaults delete local.explorer.uitest.tabs 2>/dev/null || true"
+  ],
+  "steps": [
+    {
+      "assertRowCount": {
+        "id": "fileTable",
+        "equals": 3
+      }
+    },
+    {
+      "middleClick": "mx-alpha"
+    },
+    {
+      "key": "2",
+      "mods": [
+        "command"
+      ]
+    },
+    {
+      "assertValue": {
+        "id": "addressBar",
+        "equals": "$BUILD/tabs-82/mx-alpha"
+      }
+    },
+    {
+      "assertSelectedName": {
+        "id": "fileTable",
+        "equals": "mx-deep"
+      }
+    },
+    {
+      "key": "return",
+      "mods": []
+    },
+    {
+      "assertValue": {
+        "id": "addressBar",
+        "equals": "$BUILD/tabs-82/mx-alpha/mx-deep"
+      }
+    },
+    {
+      "key": "w",
+      "mods": [
+        "command"
+      ]
+    },
+    {
+      "assertHidden": "tab1"
+    },
+    {
+      "assertValue": {
+        "id": "addressBar",
+        "equals": "$BUILD/tabs-82"
+      }
+    },
+    {
+      "key": "t",
+      "mods": [
+        "command",
+        "shift"
+      ]
+    },
+    {
+      "assertValue": {
+        "id": "tab1",
+        "contains": "mx-deep, selected"
+      }
+    },
+    {
+      "assertValue": {
+        "id": "addressBar",
+        "equals": "$BUILD/tabs-82/mx-alpha/mx-deep"
+      }
+    },
+    {
+      "key": "[",
+      "mods": [
+        "command"
+      ]
+    },
+    {
+      "assertValue": {
+        "id": "addressBar",
+        "equals": "$BUILD/tabs-82/mx-alpha"
+      }
+    },
+    {
+      "key": "w",
+      "mods": [
+        "command"
+      ]
+    },
+    {
+      "assertHidden": "tab1"
+    },
+    {
+      "menuBar": [
+        "File",
+        "Recently Closed",
+        "mx-alpha"
+      ]
+    },
+    {
+      "assertValue": {
+        "id": "tab1",
+        "contains": "mx-alpha, selected"
+      }
+    },
+    {
+      "contextMenu": {
+        "id": "tab0",
+        "item": [
+          "Pin Tab"
+        ]
+      }
+    },
+    {
+      "contextMenu": {
+        "id": "tab1",
+        "item": [
+          "Colour",
+          "Purple"
+        ]
+      }
+    },
+    {
+      "relaunch": true
+    },
+    {
+      "assertValue": {
+        "id": "tab0",
+        "contains": "pinned"
+      }
+    },
+    {
+      "assertValue": {
+        "id": "tab1",
+        "contains": "mx-alpha, selected"
+      }
+    },
+    {
+      "assertValue": {
+        "id": "tab1",
+        "contains": "colour Purple"
+      }
+    },
+    {
+      "assertValue": {
+        "id": "addressBar",
+        "equals": "$BUILD/tabs-82/mx-alpha"
+      }
+    },
+    {
+      "key": "]",
+      "mods": [
+        "command"
+      ]
+    },
+    {
+      "assertValue": {
+        "id": "addressBar",
+        "equals": "$BUILD/tabs-82/mx-alpha/mx-deep"
+      }
+    },
+    {
+      "key": "1",
+      "mods": [
+        "command"
+      ]
+    },
+    {
+      "assertValue": {
+        "id": "addressBar",
+        "equals": "$BUILD/tabs-82"
+      }
+    },
+    {
+      "assertRowCount": {
+        "id": "fileTable",
+        "equals": 3
+      }
+    }
+  ]
+}

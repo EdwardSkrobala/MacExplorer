@@ -23,7 +23,8 @@ import Foundation
     }
 
     func load(then ready: @escaping () -> Void) {
-        guard !isReady else { return }
+        // Shared by the tabs, so it may have been read for another.
+        guard !isReady else { return ready() }
         Task {
             await Task.detached { [store] in _ = store.view(for: .homeDirectory) }.value
             isReady = true

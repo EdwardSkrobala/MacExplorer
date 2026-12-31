@@ -1,0 +1,147 @@
+{
+  "name": "tab-menu",
+  "open": "$BUILD/tabs-81",
+  "setup": [
+    "rm -rf '$BUILD/tabs-81' && mkdir -p '$BUILD/tabs-81/mx-alpha/mx-deep' '$BUILD/tabs-81/mx-beta' && echo f > '$BUILD/tabs-81/mx-file.txt' && echo a > '$BUILD/tabs-81/mx-alpha/mx-deep/in.txt'"
+  ],
+  "cleanup": [
+    "rm -rf '$BUILD/tabs-81'"
+  ],
+  "steps": [
+    {
+      "assertRowCount": {
+        "id": "fileTable",
+        "equals": 3
+      }
+    },
+    {
+      "middleClick": "mx-alpha"
+    },
+    {
+      "assertValue": {
+        "id": "tab1",
+        "contains": "mx-alpha"
+      }
+    },
+    {
+      "contextMenu": {
+        "id": "tab1",
+        "item": [
+          "Duplicate Tab"
+        ]
+      }
+    },
+    {
+      "assertValue": {
+        "id": "tab2",
+        "contains": "mx-alpha, selected"
+      }
+    },
+    {
+      "assertValue": {
+        "id": "addressBar",
+        "equals": "$BUILD/tabs-81/mx-alpha"
+      }
+    },
+    {
+      "contextMenu": {
+        "id": "tab0",
+        "item": [
+          "Pin Tab"
+        ]
+      }
+    },
+    {
+      "assertValue": {
+        "id": "tab0",
+        "contains": "pinned"
+      }
+    },
+    {
+      "key": "1",
+      "mods": [
+        "command"
+      ]
+    },
+    {
+      "assertValue": {
+        "id": "addressBar",
+        "equals": "$BUILD/tabs-81"
+      }
+    },
+    {
+      "key": "w",
+      "mods": [
+        "command"
+      ]
+    },
+    {
+      "assertValue": {
+        "id": "tab2",
+        "contains": "mx-alpha"
+      }
+    },
+    {
+      "assertValue": {
+        "id": "tab0",
+        "contains": "selected"
+      }
+    },
+    {
+      "contextMenu": {
+        "id": "tab1",
+        "item": [
+          "Colour",
+          "Green"
+        ]
+      }
+    },
+    {
+      "assertValue": {
+        "id": "tab1",
+        "contains": "colour Green"
+      }
+    },
+    {
+      "screenshot": "tabs-pinned-green"
+    },
+    {
+      "contextMenu": {
+        "id": "tab1",
+        "item": [
+          "Colour",
+          "None"
+        ]
+      }
+    },
+    {
+      "assertValue": {
+        "id": "tab1",
+        "equals": "mx-alpha"
+      }
+    },
+    {
+      "contextMenu": {
+        "id": "tab1",
+        "item": [
+          "Close Other Tabs"
+        ]
+      }
+    },
+    {
+      "assertHidden": "tab2"
+    },
+    {
+      "assertValue": {
+        "id": "tab0",
+        "contains": "pinned"
+      }
+    },
+    {
+      "assertValue": {
+        "id": "tab1",
+        "contains": "mx-alpha, selected"
+      }
+    }
+  ]
+}

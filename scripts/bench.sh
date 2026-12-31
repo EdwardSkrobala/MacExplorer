@@ -20,9 +20,11 @@ if ioreg -n Root -d1 -a | grep -q CGSSessionScreenIsLocked; then die "the screen
 SUITE=local.explorer.bench.windowstate
 seed() {
     defaults delete "$SUITE" 2>/dev/null || true
-    local json='{"version":1,"windows":[{"path":"'"$SMALL"'","back":[],"forward":[],"recent":["'"$SMALL"'"],'
-    json+='"selection":["'"$SMALL"'/file2.txt"],"scroll":{"path":"'"$SMALL"'/Alpha","offset":0}}]}'
-    defaults write "$SUITE" windowState -data "$(printf '%s' "$json" | xxd -p | tr -d '\n')"
+    local json='{"version":1,"state":{"recentlyClosed":[],"windows":[{"tabs":{"activeIndex":0,"tabs":[{'
+    json+='"id":"11111111-1111-1111-1111-111111111111","isPinned":false,"color":{"automatic":{}},'
+    json+='"place":{"path":"'"$SMALL"'","back":[],"forward":[],"recent":["'"$SMALL"'"],'
+    json+='"selection":["'"$SMALL"'/file2.txt"],"scroll":{"path":"'"$SMALL"'/Alpha","offset":0}}}]}}]}}'
+    defaults write "$SUITE" workspace -data "$(printf '%s' "$json" | xxd -p | tr -d '\n')"
 }
 
 PID=

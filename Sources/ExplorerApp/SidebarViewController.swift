@@ -148,6 +148,10 @@ private final class DropOutlineView: NSOutlineView {
         super.viewDidLoad()
         volumes.onChange = { [weak self] in self?.volumesChanged(unmounted: $0) }
         pinWatcher.onChange = { [weak self] in self?.reload() }
+        // Another window has changed the pins, which this one must not overwrite with old ones.
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(pinsChangedElsewhere), name: Self.pinsChanged, object: nil
+        )
         loadPins()
     }
 
@@ -185,6 +189,12 @@ private final class DropOutlineView: NSOutlineView {
 
     // MARK: - Contents
 
+    private static let pinsChanged = Notification.Name("explorer.pinsChanged")
+
+    @objc private func pinsChangedElsewhere(_ notification: Notification) {
+        if notification.object as AnyObject !== self { loadPins() }
+    }
+
     private func loadPins() {
         let data = persists ? UserDefaults.standard.data(forKey: Self.pinnedKey) : nil
         guard let data else {
@@ -210,6 +220,7 @@ private final class DropOutlineView: NSOutlineView {
             let saved = await Self.encode(urls, bookmarks: bookmarks)
             bookmarks = saved.bookmarks
             UserDefaults.standard.set(saved.data, forKey: Self.pinnedKey)
+            NotificationCenter.default.post(name: Self.pinsChanged, object: self)
         }
     }
 

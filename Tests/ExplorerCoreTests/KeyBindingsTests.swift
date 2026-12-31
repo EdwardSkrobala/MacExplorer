@@ -21,6 +21,18 @@ private let specDefaults: [(KeyChord, Command)] = [
     (chord("z", .command), .undo), (chord("z", [.shift, .command]), .redo),
     (chord("c", .command), .copy), (chord("x", .command), .cut), (chord("v", .command), .paste),
     (chord("v", [.option, .command]), .pasteMove), (chord("i", [.control, .command]), .invertSelection),
+    (chord("t", .command), .newTab), (chord("w", .command), .closeTab), (chord("n", .command), .newWindow),
+    (chord("tab", .control), .nextTab), (chord("tab", [.control, .shift]), .previousTab),
+    (chord("9", .command), .goToLastTab), (chord("t", [.command, .shift]), .reopenClosed),
+    (chord("return", .option), .openInNewWindow),
+    (chord("1", .command), .goToTab1),
+    (chord("2", .command), .goToTab2),
+    (chord("3", .command), .goToTab3),
+    (chord("4", .command), .goToTab4),
+    (chord("5", .command), .goToTab5),
+    (chord("6", .command), .goToTab6),
+    (chord("7", .command), .goToTab7),
+    (chord("8", .command), .goToTab8),
 ]
 
 @Suite struct KeyBindingsTests {
@@ -40,7 +52,8 @@ private let specDefaults: [(KeyChord, Command)] = [
             .goBack, .goForward, .goUp, .openSelection, .editAddress, .refresh, .toggleSidebar, .toggleHiddenFiles,
             .moveToTrash, .deletePermanently, .rename, .newFolder, .newTextDocument, .duplicate, .undo, .redo,
             .compress, .extract, .mergeInto, .copy, .cut, .paste, .pasteMove, .invertSelection, .openTerminal,
-            .keepAwake,
+            .keepAwake, .newTab, .closeTab, .newWindow, .nextTab, .previousTab, .goToTab1, .goToTab2, .goToTab3,
+            .goToTab4, .goToTab5, .goToTab6, .goToTab7, .goToTab8, .goToLastTab, .reopenClosed, .openInNewWindow,
         ])
         #expect(KeyBindings.defaults.chords(for: .newTextDocument) == [])
     }
