@@ -6,9 +6,9 @@ Read this first in every session, whichever agent you are. Update it at the end 
 - Branch `m5b-panes-info-search`. Task 1 (dual pane) done. **Task 2 (Quick Look) done and verified.**
 - Task 2 state: Space → `.quickLook` command (KeyBindings, appended), `toggleQuickLook()` + QLPreviewPanel data source/delegate in `BrowserWindowController.swift` (responder-chain control via `acceptsPreviewPanelControl`), arrows forwarded through `FileTableViewController.forwardSelectionKey(_:)`. Two real bugs found while verifying and fixed: (1) the key-up of the Space that opened the panel also reached the panel's delegate and closed it again at once — the delegate now handles key-downs only; (2) the "bare key" check used `deviceIndependentFlagsMask`, which includes the numeric-pad and fn bits that real arrow keys carry, so arrows were never forwarded — now only control/option/command block the hand-off.
 - Scenario fixes that came with it: `91-quick-look` waits for the preview window with a retry loop (the panel takes up to ~2.5 s to composite — QuickLookUIService attach); `50-trash-undo` presses Space twice (open then close) because Space now opens the panel; `61-quit-while-busy` cleanup also removes the `.macexplorer-*.partial` staging file a stopped copy leaves behind.
-- Gate 2026-12-31: `make test` 373+6 pass (Qwen reported 430; Claude re-ran: 373 — always paste the real line); `make ui-check` 67/67; `make bench` 6/7 (idle memory 86 MB, environmental — see Open issues).
+- Gate 2027-01-01 after the gate fixes: `make test` 398+6 pass; `make ui-check` 67/67; `make bench` 6/7 (idle memory 79 MB, environmental — see Open issues).
 - Task 2 reviewed by Claude: code fixes correct; scenarios 91, 50, 61 pass.
-- **Next: Task 4 (Get Info panel)** — plan Task 3 is now ticked; all four steps done: FileHasher (5f8fcc8), ExtendedAttributes read (51299dd), PermissionInfo read (b3fae06), setXattr/removeXattr with undo (492244d). Gate: make test 394+6 pass; bench 6/7 (idle memory 86 MB, environmental, unchanged); ui-check not run (core-only steps). **Task 4 is the first UI task — it needs `make ui-check` (unlocked screen) and scenario `92-get-info.json`.**
+- **Gate-review fixes done** (I1–I5, plus M3, M4 and the weak undo test): FileHasher, xattr writes, PermissionInfo, Quick Look ownership and pane focus. **Next: release v0.7.0, then Task 4 (Get Info panel)** — plan Task 3 is ticked (5f8fcc8, 51299dd, b3fae06, 492244d). Task 4 is the first UI task and needs scenario `92-get-info.json`.
 - Task 3 step 4 decision: `UndoStep.restoreXattr` uses the **strict** dev+inode identity branch in `FileIdentity.stillStands` (not the lenient `.restoreTags` branch), so undo refuses when the file was replaced in place. The brief's swapped-file test ("undo fails and doesn't write") requires this; the lenient branch would write to the replacement. Cost if wrong: after an editor saves a file in place (new inode), undoing an xattr change refuses instead of following the new file — the safe direction, but the user must re-apply.
 - Tasks 6–7 (admin password) are security-sensitive: use Claude for them or for their review.
 
@@ -25,6 +25,31 @@ Read this first in every session, whichever agent you are. Update it at the end 
 - Table spring-loading can chain under a resting pointer (M4a I2). Needs a "pointer moved since it fired" guard.
 - Cyrillic names in legacy-Windows zips extract garbled (contents intact).
 - Full lists: `docs/superpowers/notes/m*-carryover.md`.
+
+### M5b gate minors (deferred)
+
+From the M5b Tasks 1–3 gate review, unchanged (M3, M4 and the undo-test bullet of M9 are fixed).
+
+**M1. xattr undo identity is taken after the write.** `FileOperationEngine.swift:1190`, `:1211` → `RecordedStep.init`. If the item is swapped between the write and the record, undo guards the wrong item; if it vanishes, identity is nil and undo is unchecked by design ("nil is not checked"). Take `FileIdentity(at: path)` before the write and fail if it is nil.
+
+**M2. No policy for which attributes or items the xattr operations accept.** `FileOperationEngine.swift:1175–1215`. No protection-guard call, and any name is accepted, including `com.apple.quarantine` (removing it disables the Gatekeeper prompt), `com.apple.FinderInfo` and `com.apple.ResourceFork`. Decide in Task 4 before any UI reaches it; at least refuse other users' items the way the guard does.
+
+**M5. `octal` is not padded.** `PermissionInfo.swift:49`. Mode 0o044 gives "44", mode 0 gives "0". Use at least three digits (four when a special bit is set). No test covers a leading-zero mode, setgid, sticky, or `hasACL`.
+
+**M6. `ExtendedAttributes.names` throws if an attribute is added between the two calls** (ERANGE), and `value` likewise if it grows. `ExtendedAttributes.swift:11–18`, `:28–41`. Retry once with the new size.
+
+**M7. `splitState` builds the views of a split tab that has never been shown.** `TabContent.swift:213`. `view.ratio` forces the lazy split view, both pane views and both tables' `loadView` for a background tab on the first save after launch. Keep `ratio` in `TabContent` (updated from `onRatioChange`) and read that.
+
+**M8. A v2 workspace file is rejected by 0.x builds that only read version 1**, so a downgrade starts with an empty workspace. Acceptable; say so in the release notes. Also, one unknown `orientation` string fails the whole file rather than just that split.
+
+**M9. Tests that assert less than they say.**
+- No engine test that `setXattr` on a symlink leaves the target untouched (the read side has one).
+- `FileHasherTests.folderThrows` accepts any error; no cancellation test, no symlink/FIFO test, no memory test (see I1).
+- `SplitStateTests.fileWithoutSplitStillLoads` builds its "v1" file from the v2 encoder with the number swapped. It is a fair stand-in today; a literal v1 fixture captured from 0.4 would not drift.
+
+**M10. Scenario 50 edit.** `UITests/scenarios/50-trash-undo.json:11`. The second Space was added because Space now opens Quick Look on the automatically selected folder. The scenario still proves ⌫ does not trash an app-made selection, but its original point — Space reaching the table must not make the selection the user's — is no longer exercised (Space no longer reaches the table when one row is selected). Not hiding a bug; worth a comment in the scenario, and a check that the panel is closed before ⌫.
+
+**M11. Scenario gaps for dual pane.** `UITests/scenarios/90-dual-pane.json` covers copy + undo only. Not covered: Move to Other Pane (and its refusal on an app-made selection), ⌫ after F6, the split surviving a relaunch, I5's header click. Scenario 91 counts windows through `osascript`, which is a different mechanism from the rest of the suite and needs Automation permission on a fresh machine.
 
 ## Log
 
