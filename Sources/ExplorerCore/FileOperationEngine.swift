@@ -78,6 +78,7 @@ final class FileOperationEngine {
                 try await batchRename(renames.map { (FS.path($0.0), $0.1) })
             case let .compress(items, format): try await compress(items, format: format)
             case let .extract(archive): try await extract(archive)
+            case let .setTags(changes): try await setTags(changes)
             }
         } catch {
             // Only cancellation gets this far; what was done is recorded.
@@ -116,6 +117,7 @@ final class FileOperationEngine {
         case let .move(_, folder): some.map { .move($0, to: folder) }
         case .trash: some.map { .trash($0) }
         case .duplicate: some.map { .duplicate($0) }
+        case let .setTags(changes): some.map { done in .setTags(changes.filter { done.contains($0.url) }) }
         // One item, done whole or not at all.
         case .createFolder, .createFile, .rename, .compress, .extract: operation
         // All or none, so what is left after a failure is not the operation's to repeat.
@@ -237,7 +239,7 @@ final class FileOperationEngine {
             } else {
                 totalItems += 1
             }
-        case .trashCreated, .renameBack, .recreateFolder:
+        case .trashCreated, .renameBack, .recreateFolder, .restoreTags:
             totalItems += 1
         }
     }
@@ -267,6 +269,11 @@ final class FileOperationEngine {
             let mark = steps.count
             _ = try await attempt(path) { try renameItem(path, to: FS.name(FS.path(to))) }
             steps.removeSubrange(mark...)
+            finishItem(bytes: 0)
+        case let .restoreTags(url, snapshot):
+            let path = FS.path(url)
+            currentName = FS.name(path)
+            _ = try await attempt(path) { try TagStore.restore(snapshot, to: path) }
             finishItem(bytes: 0)
         case let .recreateFolder(url, attributes):
             let path = FS.path(url)
@@ -1126,6 +1133,31 @@ final class FileOperationEngine {
         }
     }
 
+    private func setTags(_ changes: [TagChange]) async throws {
+        totalItems = changes.count
+        for change in changes {
+            try checkCancelled()
+            let path = FS.path(change.url)
+            currentName = FS.name(path)
+            try await item(change.url) {
+                let before = TagStore.snapshot(path)
+                let written: Void? = try await attempt(path) {
+                    do {
+                        try TagStore.write(change.tags, to: path)
+                    } catch {
+                        // Half a write is put back, as far as the item lets it.
+                        try? TagStore.restore(before, to: path)
+                        throw error
+                    }
+                }
+                guard written != nil else { return false }
+                steps.append(RecordedStep(.restoreTags(change.url, before)))
+                return true
+            }
+            finishItem(bytes: 0)
+        }
+    }
+
     private func rename(_ item: URL, to newName: String) async throws {
         totalItems = 1
         let source = FS.path(item)
@@ -1524,6 +1556,7 @@ extension FileOperation {
         case .mergeInto: "Merge"
         case .compress: "Compress"
         case .extract: "Extract"
+        case .setTags: "Tags"
         }
     }
 }

@@ -20,6 +20,8 @@ public enum FileOperation: Sendable {
     case compress([URL], format: ArchiveFormat)
     /// Next to the archive: its one top-level item, or all of them in a folder named after it.
     case extract(URL)
+    /// Replaces the Finder tags of each item.
+    case setTags([TagChange])
 }
 
 public struct OperationProgress: Sendable {
@@ -66,6 +68,7 @@ public enum UndoStep: Sendable, Equatable {
     /// A folder that was removed, for want of a Trash, because it had been emptied; reverting
     /// makes it again as it was.
     case recreateFolder(URL, FolderAttributes)
+    case restoreTags(URL, TagSnapshot)
 }
 
 /// What a removed folder had, to give to the one made in its place. Owner and ACL are not kept.
@@ -97,7 +100,7 @@ struct FileIdentity: Sendable, Equatable {
     func stillStands(for step: UndoStep, found: FileIdentity) -> Bool {
         if self == found { return true }
         switch step {
-        case .renameBack, .moveBack: return isRegularFile && found.isRegularFile && device == found.device
+        case .renameBack, .moveBack, .restoreTags: return isRegularFile && found.isRegularFile && device == found.device
         case .trashCreated, .restoreFromTrash, .recreateFolder: return false
         }
     }
@@ -114,7 +117,7 @@ extension UndoStep {
     var actsOn: URL? {
         switch self {
         case let .moveBack(from, _), let .renameBack(from, _): from
-        case let .trashCreated(url): url
+        case let .trashCreated(url), let .restoreTags(url, _): url
         case let .restoreFromTrash(trashURL, _): trashURL
         case .recreateFolder: nil
         }

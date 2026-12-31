@@ -25,6 +25,11 @@ public struct NavigationHistory: Sendable {
     public private(set) var recent: [URL]
     public private(set) var backStack: [URL] = []
     public private(set) var forwardStack: [URL] = []
+    /// What was left in each entry of the stacks, in step with them.
+    private var backPositions: [FolderPosition?] = []
+    private var forwardPositions: [FolderPosition?] = []
+    /// Where the current entry was left, if it was reached by Back or Forward.
+    public private(set) var entryPosition: FolderPosition?
 
     public init(start: URL) {
         current = start
@@ -36,12 +41,15 @@ public struct NavigationHistory: Sendable {
         self.current = current
         backStack = back
         forwardStack = forward
+        backPositions = back.map { _ in nil }
+        forwardPositions = forward.map { _ in nil }
         self.recent = Array(recent.prefix(Self.recentLimit))
         if !self.recent.contains(where: { $0.lexicalPath == current.lexicalPath }) { replaceCurrent(current) }
     }
 
     /// Goes to `url` in place of the current folder, which is left out of Back and Forward.
     public mutating func replaceCurrent(_ url: URL) {
+        entryPosition = nil
         show(url)
     }
 
@@ -49,31 +57,39 @@ public struct NavigationHistory: Sendable {
     public var canGoForward: Bool { !forwardStack.isEmpty }
     public var canGoUp: Bool { Self.parent(of: current) != nil }
 
-    /// No-op if `url` is the current folder.
-    public mutating func visit(_ url: URL) {
+    /// No-op if `url` is the current folder. `leaving` is the position in the folder left, for
+    /// Back to restore; so too for the other moves.
+    public mutating func visit(_ url: URL, leaving: FolderPosition? = nil) {
         guard url.lexicalPath != current.lexicalPath else { return }
         backStack.append(current)
+        backPositions.append(leaving)
         forwardStack.removeAll()
+        forwardPositions.removeAll()
+        entryPosition = nil
         show(url)
     }
 
-    public mutating func goBack() -> URL? {
+    public mutating func goBack(leaving: FolderPosition? = nil) -> URL? {
         guard let url = backStack.popLast() else { return nil }
         forwardStack.append(current)
+        forwardPositions.append(leaving)
+        entryPosition = backPositions.popLast() ?? nil
         show(url)
         return url
     }
 
-    public mutating func goForward() -> URL? {
+    public mutating func goForward(leaving: FolderPosition? = nil) -> URL? {
         guard let url = forwardStack.popLast() else { return nil }
         backStack.append(current)
+        backPositions.append(leaving)
+        entryPosition = forwardPositions.popLast() ?? nil
         show(url)
         return url
     }
 
-    public mutating func goUp() -> URL? {
+    public mutating func goUp(leaving: FolderPosition? = nil) -> URL? {
         guard let parent = Self.parent(of: current) else { return nil }
-        visit(parent)
+        visit(parent, leaving: leaving)
         return parent
     }
 
@@ -90,6 +106,9 @@ public struct NavigationHistory: Sendable {
         recent = recent.map(moved)
         backStack = backStack.map(moved)
         forwardStack = forwardStack.map(moved)
+        backPositions = backPositions.map { $0?.relocated(from: old, to: new) }
+        forwardPositions = forwardPositions.map { $0?.relocated(from: old, to: new) }
+        entryPosition = entryPosition?.relocated(from: old, to: new)
     }
 
     private mutating func show(_ url: URL) {
