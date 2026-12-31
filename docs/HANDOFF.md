@@ -7,8 +7,8 @@ Read this first in every session, whichever agent you are. Update it at the end 
 - **Released:** v0.5.0 (M1–M4b). `main` = latest release.
 - **Branch in progress:** `m5a-tabs-windows`. Plan: `docs/superpowers/plans/2026-12-31-m5a-tabs-windows.md`.
   - Task 1 (core models: `TabModel`, `ClosedItemsStore`, `TabColorRules`, `WorkspaceState`): **done**, merged (commit fea3a64).
-  - Task 2 (tabs, windows, Open in New Window, Recently Closed, tab colours, workspace restore — app wiring): **in progress** (started by a Claude Sonnet agent on 2026-12-31). If its commit "feat: tabs …" is not on the branch, its changes may be uncommitted in the working tree: run `git status`, finish them, and make `make test` / `make ui-check` / `make bench` green before committing.
-  - Task 3: milestone gate (whole-branch review → fixes → checks → release v0.6.0).
+  - Task 2 (tabs, windows, Open in New Window, Recently Closed, tab colours, workspace restore): **done**, commit 5cdc893. 366+6 tests, ui-check 63/64 in the full run (43-pin sidebar-drag flaky, passes alone), bench PASS. Decisions: ⌘-click opens a folder in a new tab only on its icon or name; ⌘T/⌘N open Home; background tabs for middle-click/⌘-click; the window moves only by the empty tab-strip area; Window ▸ Close is ⇧⌘W (⌘W closes the tab); tab switching is disabled while a sheet is open. Not verified: dragging a tab into another window's strip, middle-click on a tab, the "+8 MB per tab" budget.
+  - Task 3: milestone gate — **next** (whole-branch review → fixes → checks → release v0.6.0).
 - **After M5a:** M5b (dual pane §16.43, Quick Look, Get Info with permissions/xattrs/hashes, wildcard search §14.35, sessions §14.36, frequent folders §14.37, processes using a file §14.39, Tags… editor and sidebar Tags), then M6 (Settings for every binding and option, customizable toolbar, split/join, default folder viewer).
 
 ## Open issues carried forward
@@ -19,5 +19,7 @@ Read this first in every session, whichever agent you are. Update it at the end 
 - Full lists: `docs/superpowers/notes/m*-carryover.md`.
 
 ## Log
+
+- 2026-12-31 — M5a Task 2 done (5cdc893). Next: gate review → fixes → v0.6.0.
 
 - 2026-12-31 — Added `AGENTS.md` (shared rules) and pointers for Continue/Cline/Roo/Kilo, so the user can switch between Claude Code and a local Qwen3-Coder. v0.5.0 released. M5a Task 1 merged, Task 2 running.
