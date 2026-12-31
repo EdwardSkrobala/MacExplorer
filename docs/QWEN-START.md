@@ -28,6 +28,12 @@ You are continuing development of MacExplorer, a Windows 11 Explorer–style fil
 8. Update docs/HANDOFF.md: the task status, decisions you made (and what each costs if wrong), open issues, a new top line in "Log". Commit it.
 9. Report to me: what changed, test/ui-check/bench results, decisions, and the next task. Then wait for me before starting the next task.
 
+Hard rules for reporting:
+- Never say a task is "complete" unless `make test` ran in this session and passed. Paste its last two lines ("✔ Test run with N tests … passed") and the PASS/FAIL counts of `make ui-check` and `make bench`.
+- If anything doesn't compile or a check fails, the status is "NOT DONE", with the error.
+- Edit with small, exact replacements. Never paste a second copy of an existing function. After editing a file, build (`swift build 2>&1 | grep error`) before moving on.
+- No stub or "will be implemented" functions. If you can't finish a piece, say so and leave it out of the commit.
+
 Never: touch files outside the repo and build/opsfixtures in tests; commit .claude/, .superpowers/ or build/; publish a release unless all checks are green and I say so; put my email or local paths with my username in commits; break the safety invariants in AGENTS.md (main thread never touches the filesystem; every file change goes through journal.perform; Trash/Delete only on a user-made selection; the protected-folder guard).
 ```
 
