@@ -22,6 +22,10 @@ public enum FileOperation: Sendable {
     case extract(URL)
     /// Replaces the Finder tags of each item.
     case setTags([TagChange])
+    /// Sets one extended attribute on one item, recording the old value for undo.
+    case setXattr(URL, name: String, value: Data)
+    /// Removes one extended attribute from one item, recording the old value for undo.
+    case removeXattr(URL, name: String)
 }
 
 public struct OperationProgress: Sendable {
@@ -69,6 +73,8 @@ public enum UndoStep: Sendable, Equatable {
     /// makes it again as it was.
     case recreateFolder(URL, FolderAttributes)
     case restoreTags(URL, TagSnapshot)
+    /// Puts an extended attribute back; a nil `previous` means it was absent, so undo removes it.
+    case restoreXattr(URL, name: String, previous: Data?)
 }
 
 /// What a removed folder had, to give to the one made in its place. Owner and ACL are not kept.
@@ -101,7 +107,7 @@ struct FileIdentity: Sendable, Equatable {
         if self == found { return true }
         switch step {
         case .renameBack, .moveBack, .restoreTags: return isRegularFile && found.isRegularFile && device == found.device
-        case .trashCreated, .restoreFromTrash, .recreateFolder: return false
+        case .trashCreated, .restoreFromTrash, .recreateFolder, .restoreXattr: return false
         }
     }
 
@@ -117,7 +123,7 @@ extension UndoStep {
     var actsOn: URL? {
         switch self {
         case let .moveBack(from, _), let .renameBack(from, _): from
-        case let .trashCreated(url), let .restoreTags(url, _): url
+        case let .trashCreated(url), let .restoreTags(url, _), let .restoreXattr(url, _, _): url
         case let .restoreFromTrash(trashURL, _): trashURL
         case .recreateFolder: nil
         }

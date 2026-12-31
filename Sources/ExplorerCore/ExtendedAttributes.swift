@@ -41,6 +41,20 @@ public enum ExtendedAttributes {
         return data.subdata(in: 0..<Swift.min(read, size))
     }
 
+    /// Sets an attribute. Only the file-operation engine may call this.
+    internal static func write(_ name: String, _ value: Data, at path: String) throws {
+        let code = value.withUnsafeBytes { raw in
+            setxattr(path, name, raw.baseAddress, value.count, 0, XATTR_NOFOLLOW)
+        }
+        guard code == 0 else { throw posixError("setxattr") }
+    }
+
+    /// Removes an attribute; removing what is not there is done. Only the engine may call this.
+    internal static func remove(_ name: String, at path: String) throws {
+        let code = removexattr(path, name, XATTR_NOFOLLOW)
+        guard code == 0 || errno == ENOATTR else { throw posixError("removexattr") }
+    }
+
     /// Readable text for the well-known attributes, else UTF-8 text when the
     /// bytes decode, else hex like "0a 1b …".
     public static func display(_ name: String, _ data: Data) -> String {

@@ -73,4 +73,84 @@ import Darwin
     @Test func binaryBytesDisplayAsHex() {
         #expect(ExtendedAttributes.display("com.macexplorer.test", Data([0xff, 0x00, 0x10])) == "ff 00 10")
     }
+
+    // MARK: - Engine write / remove, undoable
+
+    private func run(
+        _ operation: FileOperation, _ journal: UndoJournal, _ queue: FileOperationQueue
+    ) async -> OperationResult {
+        await journal.perform(
+            operation, using: queue, conflicts: { _ in (.skip, false) }, errors: { _ in (.skip, false) })
+    }
+
+    @Test func setXattrThenUndoRemovesWhatWasAbsent() async throws {
+        let tmp = try TempDir()
+        defer { tmp.remove() }
+        let file = try tmp.file("f")
+        let journal = UndoJournal(), queue = FileOperationQueue()
+
+        _ = await run(.setXattr(file, name: "com.macexplorer.test", value: Data("new".utf8)), journal, queue)
+        #expect(try ExtendedAttributes.value("com.macexplorer.test", of: file) == Data("new".utf8))
+
+        _ = await journal.undo(using: queue)
+        #expect(try ExtendedAttributes.value("com.macexplorer.test", of: file) == nil)
+    }
+
+    @Test func setXattrThenUndoRestoresTheOldValue() async throws {
+        let tmp = try TempDir()
+        defer { tmp.remove() }
+        let file = try tmp.file("f")
+        try set("com.macexplorer.test", Data("old".utf8), on: file)
+        let journal = UndoJournal(), queue = FileOperationQueue()
+
+        _ = await run(.setXattr(file, name: "com.macexplorer.test", value: Data("new".utf8)), journal, queue)
+        #expect(try ExtendedAttributes.value("com.macexplorer.test", of: file) == Data("new".utf8))
+
+        _ = await journal.undo(using: queue)
+        #expect(try ExtendedAttributes.value("com.macexplorer.test", of: file) == Data("old".utf8))
+    }
+
+    @Test func removeXattrThenUndoRestoresTheValue() async throws {
+        let tmp = try TempDir()
+        defer { tmp.remove() }
+        let file = try tmp.file("f")
+        try set("com.macexplorer.test", Data("old".utf8), on: file)
+        let journal = UndoJournal(), queue = FileOperationQueue()
+
+        _ = await run(.removeXattr(file, name: "com.macexplorer.test"), journal, queue)
+        #expect(try ExtendedAttributes.value("com.macexplorer.test", of: file) == nil)
+
+        _ = await journal.undo(using: queue)
+        #expect(try ExtendedAttributes.value("com.macexplorer.test", of: file) == Data("old".utf8))
+    }
+
+    @Test func redoAfterUndoPutsTheNewValueBack() async throws {
+        let tmp = try TempDir()
+        defer { tmp.remove() }
+        let file = try tmp.file("f")
+        let journal = UndoJournal(), queue = FileOperationQueue()
+
+        _ = await run(.setXattr(file, name: "com.macexplorer.test", value: Data("new".utf8)), journal, queue)
+        _ = await journal.undo(using: queue)
+        #expect(try ExtendedAttributes.value("com.macexplorer.test", of: file) == nil)
+
+        _ = await journal.redo(using: queue, conflicts: { _ in (.skip, false) }, errors: { _ in (.skip, false) })
+        #expect(try ExtendedAttributes.value("com.macexplorer.test", of: file) == Data("new".utf8))
+    }
+
+    /// Undo refuses to write to a different item that has taken the name.
+    @Test func swappedFileRefusesUndo() async throws {
+        let tmp = try TempDir()
+        defer { tmp.remove() }
+        let file = try tmp.file("f")
+        let journal = UndoJournal(), queue = FileOperationQueue()
+
+        _ = await run(.setXattr(file, name: "com.macexplorer.test", value: Data("new".utf8)), journal, queue)
+        try FileManager.default.removeItem(at: file)
+        try Data("other".utf8).write(to: file)
+
+        let result = await journal.undo(using: queue)
+        #expect(try ExtendedAttributes.value("com.macexplorer.test", of: file) == nil)
+        #expect(result?.errors.isEmpty == false)
+    }
 }
