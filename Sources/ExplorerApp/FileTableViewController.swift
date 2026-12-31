@@ -28,6 +28,15 @@ private final class GestureTableView: NSTableView, NSMenuItemValidation {
     var onEscape: () -> Void = {}
     /// The drag has gone elsewhere or ended.
     var onDragLeft: () -> Void = {}
+    /// A middle click, or a ⌘-click (`needsName`); true if it opened a tab.
+    var onOpenInTab: (_ point: NSPoint, _ needsName: Bool) -> Bool = { _, _ in false }
+
+    override func otherMouseDown(with event: NSEvent) {
+        cancelRenameClick()
+        if event.buttonNumber != 2 || !onOpenInTab(convert(event.locationInWindow, from: nil), false) {
+            super.otherMouseDown(with: event)
+        }
+    }
 
     /// A press has turned into a drag, during which the rows may change.
     func dragBegan() {
@@ -87,6 +96,10 @@ private final class GestureTableView: NSTableView, NSMenuItemValidation {
     override func mouseDown(with event: NSEvent) {
         cancelRenameClick()
         let point = convert(event.locationInWindow, from: nil)
+        if event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command,
+           event.clickCount == 1, onOpenInTab(point, true) {
+            return
+        }
         let pressed = row(at: point)
         let wasSole = selectedRowIndexes == [pressed] && window?.firstResponder === self
             && window?.isKeyWindow == true
@@ -187,7 +200,11 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
     private let table = GestureTableView()
     private let scroll = FileScrollView()
     private let message = NSTextField(labelWithString: "")
-    private let icons = IconCache()
+    private static let icons = IconCache()
+    private var icons: IconCache { Self.icons }
+    /// A folder asked to be opened in a new tab, or in a new window.
+    var onOpenInTab: (URL) -> Void = { _ in }
+    var onOpenInWindow: (URL) -> Void = { _ in }
     /// False in UI tests, which neither read nor write the user's columns.
     private let persists: Bool
     private let views: FolderViews
@@ -245,10 +262,11 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
     var canRun: (Command) -> Bool = { _ in false } { didSet { table.canRun = canRun } }
     var onEscape: () -> Void = {} { didSet { table.onEscape = onEscape } }
 
-    init(state: BrowserState, persists: Bool) {
+    init(state: BrowserState, persists: Bool, views: FolderViews? = nil) {
         self.state = state
         self.persists = persists
-        views = FolderViews(persists: persists)
+        let views = views ?? FolderViews(persists: persists)
+        self.views = views
         super.init(nibName: nil, bundle: nil)
         details.onChange = { [weak self] in
             self?.detailsChanged = true
@@ -383,6 +401,7 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
         }
         table.isOnName = { [weak self] point, row in self?.isOnName(point, row: row) ?? false }
         renameEditor.onCommit = { [weak self] url, typed in self?.onRename?(url, typed) }
+        table.onOpenInTab = { [weak self] in self?.openInTab(at: $0, needsName: $1) ?? false }
         table.target = self
         table.doubleAction = #selector(openClickedRow)
     }
@@ -1008,7 +1027,54 @@ final class FileTableViewController: NSViewController, NSTableViewDataSource, NS
     @objc private func openClickedRow() {
         // -1 for a double-click on the header or below the rows.
         guard folder == state.history.current, items.indices.contains(table.clickedRow) else { return }
-        state.open(items[table.clickedRow])
+        let item = items[table.clickedRow]
+        if item.isDirectory, NSApp.currentEvent?.modifierFlags.contains(.option) == true {
+            onOpenInWindow(item.url)
+        } else {
+            state.open(item)
+        }
+    }
+
+    // MARK: - Tabs
+
+    /// The folder in `row`, to open elsewhere.
+    private func folderURL(row: Int) -> URL? {
+        guard folder == state.history.current, items.indices.contains(row), items[row].isDirectory else { return nil }
+        return items[row].url
+    }
+
+    /// ⌘-click on a folder's icon or name opens it in a new tab; elsewhere on the row it selects.
+    private func openInTab(at point: NSPoint, needsName: Bool) -> Bool {
+        let row = table.row(at: point)
+        guard let url = folderURL(row: row) else { return false }
+        if needsName {
+            let cell = nameFrame(row: row)
+            let text = (items[row].name as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 0)])
+            guard point.x >= cell.minX, point.x <= min(cell.maxX, cell.minX + 28 + text.width) else { return false }
+        }
+        onOpenInTab(url)
+        return true
+    }
+
+    /// The single selected folder, for ⌥Enter.
+    var selectedFolder: URL? {
+        let selected = selectedItems
+        return isListingCurrent && selected.count == 1 && selected[0].isDirectory ? selected[0].url : nil
+    }
+
+    /// Ends what is under way, as the tab goes out of sight.
+    func leaveScreen() {
+        renameEditor.finish(commit: true)
+        table.cancelRenameClick()
+        spring.cancel()
+        details.leave()
+    }
+
+    /// The view options are the app's: a tab coming forward takes those of the one before.
+    func adoptViewOptions(from other: FileTableViewController) {
+        if other.calculatesSizes != calculatesSizes { toggleSizes() }
+        if other.showsBadges != showsBadges { toggleBadges() }
+        if other.showsCheckBoxes != showsCheckBoxes { toggleCheckBoxes() }
     }
 
     // MARK: - Data source and delegate

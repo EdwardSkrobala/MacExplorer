@@ -6,6 +6,9 @@ public enum Command: String, Sendable, Codable, CaseIterable, CodingKeyRepresent
     case compress, extract, mergeInto
     case copy, cut, paste, pasteMove, invertSelection, openTerminal
     case keepAwake
+    case newTab, closeTab, newWindow, nextTab, previousTab
+    case goToTab1, goToTab2, goToTab3, goToTab4, goToTab5, goToTab6, goToTab7, goToTab8, goToLastTab
+    case reopenClosed, openInNewWindow
     // later milestones append cases; never reorder/rename (persisted)
 }
 
@@ -76,6 +79,18 @@ public struct KeyBindings: Sendable, Codable, Equatable {
         .paste: [KeyChord(key: "v", modifiers: .command)],
         .pasteMove: [KeyChord(key: "v", modifiers: [.option, .command])],
         .invertSelection: [KeyChord(key: "i", modifiers: [.control, .command])],
+        .newTab: [KeyChord(key: "t", modifiers: .command)],
+        .closeTab: [KeyChord(key: "w", modifiers: .command)],
+        .newWindow: [KeyChord(key: "n", modifiers: .command)],
+        .nextTab: [KeyChord(key: "tab", modifiers: .control)],
+        .previousTab: [KeyChord(key: "tab", modifiers: [.control, .shift])],
+        .goToTab1: [KeyChord(key: "1", modifiers: .command)], .goToTab2: [KeyChord(key: "2", modifiers: .command)],
+        .goToTab3: [KeyChord(key: "3", modifiers: .command)], .goToTab4: [KeyChord(key: "4", modifiers: .command)],
+        .goToTab5: [KeyChord(key: "5", modifiers: .command)], .goToTab6: [KeyChord(key: "6", modifiers: .command)],
+        .goToTab7: [KeyChord(key: "7", modifiers: .command)], .goToTab8: [KeyChord(key: "8", modifiers: .command)],
+        .goToLastTab: [KeyChord(key: "9", modifiers: .command)],
+        .reopenClosed: [KeyChord(key: "t", modifiers: [.command, .shift])],
+        .openInNewWindow: [KeyChord(key: "return", modifiers: .option)],
         // Unbound, but listed, so that the defaults equal what decoding them gives.
         .newTextDocument: [], .compress: [], .extract: [], .mergeInto: [],
         .openTerminal: [], .keepAwake: [],

@@ -1,0 +1,133 @@
+{
+  "name": "new-window",
+  "open": "$BUILD/tabs-83",
+  "setup": [
+    "rm -rf '$BUILD/tabs-83' && mkdir -p '$BUILD/tabs-83/mx-alpha/mx-deep' '$BUILD/tabs-83/mx-beta' && echo f > '$BUILD/tabs-83/mx-file.txt' && echo a > '$BUILD/tabs-83/mx-alpha/mx-deep/in.txt'"
+  ],
+  "cleanup": [
+    "rm -rf '$BUILD/tabs-83'"
+  ],
+  "steps": [
+    {
+      "assertRowCount": {
+        "id": "fileTable",
+        "equals": 3
+      }
+    },
+    {
+      "contextMenu": {
+        "id": "fileTable",
+        "row": "mx-alpha",
+        "item": [
+          "Open in New Window"
+        ]
+      }
+    },
+    {
+      "assertValue": {
+        "id": "addressBar",
+        "equals": "$BUILD/tabs-83/mx-alpha"
+      }
+    },
+    {
+      "assertHidden": "tab1"
+    },
+    {
+      "screenshotScreen": "tabs-new-window"
+    },
+    {
+      "key": "w",
+      "mods": [
+        "command"
+      ]
+    },
+    {
+      "assertValue": {
+        "id": "addressBar",
+        "equals": "$BUILD/tabs-83"
+      }
+    },
+    {
+      "clickRow": {
+        "id": "fileTable",
+        "title": "mx-beta"
+      }
+    },
+    {
+      "key": "return",
+      "mods": [
+        "option"
+      ]
+    },
+    {
+      "assertValue": {
+        "id": "addressBar",
+        "equals": "$BUILD/tabs-83/mx-beta"
+      }
+    },
+    {
+      "key": "w",
+      "mods": [
+        "command"
+      ]
+    },
+    {
+      "assertValue": {
+        "id": "addressBar",
+        "equals": "$BUILD/tabs-83"
+      }
+    },
+    {
+      "key": "t",
+      "mods": [
+        "command",
+        "shift"
+      ]
+    },
+    {
+      "assertValue": {
+        "id": "addressBar",
+        "equals": "$BUILD/tabs-83/mx-beta"
+      }
+    },
+    {
+      "key": "w",
+      "mods": [
+        "command"
+      ]
+    },
+    {
+      "assertValue": {
+        "id": "addressBar",
+        "equals": "$BUILD/tabs-83"
+      }
+    },
+    {
+      "key": "n",
+      "mods": [
+        "command"
+      ]
+    },
+    {
+      "assertValue": {
+        "id": "tab0",
+        "contains": "selected"
+      }
+    },
+    {
+      "assertHidden": "tab1"
+    },
+    {
+      "key": "w",
+      "mods": [
+        "command"
+      ]
+    },
+    {
+      "assertValue": {
+        "id": "addressBar",
+        "equals": "$BUILD/tabs-83"
+      }
+    }
+  ]
+}

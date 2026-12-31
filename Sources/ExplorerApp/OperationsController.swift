@@ -25,15 +25,9 @@ import ExplorerCore
     var runningCount: Int { runs.count }
     private let playsSounds: Bool
     /// Told whether any operation is running.
-    var onBusyChange: ((Bool) -> Void)? {
-        didSet { onBusyChange?(!runs.isEmpty) }
-    }
-
-    /// The same, for the app itself, which outlasts the windows.
     var onRunningChange: ((Bool) -> Void)?
 
     private func busyChanged(_ isBusy: Bool) {
-        onBusyChange?(isBusy)
         onRunningChange?(isBusy)
     }
 

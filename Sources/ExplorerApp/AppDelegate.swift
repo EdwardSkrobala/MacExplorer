@@ -1,9 +1,9 @@
 import AppKit
 import ExplorerCore
 
-@MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
+@MainActor final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSMenuDelegate {
     private let options: LaunchOptions
-    private var browser: BrowserWindowController?
+    private var manager: WindowManager!
     /// One for the app, so that Undo covers what was done in any window.
     private let operations: OperationsController
     private let templates: TemplatesMenu
@@ -31,36 +31,12 @@ import ExplorerCore
         default: break
         }
 
-        operations.onRunningChange = { [keepAwake] in keepAwake.operationsRunning = $0 }
-        openBrowser(open: options.openPath)
-        templates.load()
-    }
-
-    private func openBrowser(open: URL?) {
-        // A UI test restores only from the throwaway suite it names, never the user's defaults.
-        let defaults = options.uiTest ? options.stateSuite.flatMap { UserDefaults(suiteName: $0) } : .standard
-        let browser = BrowserWindowController(
-            open: open, persists: !options.uiTest, operations: operations, keepAwake: keepAwake,
-            saver: defaults.map(WindowStateSaver.init), templates: templates, terminal: terminalLauncher()
+        manager = WindowManager(
+            options: options, operations: operations, keepAwake: keepAwake, templates: templates,
+            terminal: terminalLauncher()
         )
-        if let window = browser.window {
-            if options.uiTest {
-                window.isRestorable = false
-                window.setFrame(NSRect(x: 100, y: 100, width: 1200, height: 800), display: false)
-            } else {
-                window.center()
-                window.setFrameAutosaveName("browser")
-            }
-        }
-        browser.onClose = { [weak self, weak browser] in
-            // Let go of it once it is done closing.
-            Task { @MainActor in
-                if let browser, self?.browser === browser { self?.browser = nil }
-            }
-        }
-        browser.showWindow(nil)
-        NSApp.activate()
-        self.browser = browser
+        manager.start()
+        templates.load()
     }
 
     /// A UI test opens no terminal and reads no user default.
@@ -74,13 +50,23 @@ import ExplorerCore
         return launcher
     }
 
-    /// The Dock icon, or opening the app again, brings a window back. Where we were is restored;
-    /// a UI test that keeps nothing goes back to where it started.
+    /// The Dock icon, or opening the app again, brings a window back.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        // The progress panel counts as a visible window, so it is the browser that is asked after.
-        guard browser == nil || (browser?.window as? BrowserWindow)?.isClosed == true else { return true }
-        openBrowser(open: options.uiTest && options.stateSuite == nil ? options.openPath : nil)
+        // The progress panel counts as a visible window, so it is the browsers that are asked after.
+        guard manager.hasNoWindows else { return true }
+        manager.reopenLastWindow()
         return false
+    }
+
+    @objc func menuNewWindow(_ sender: Any?) { manager.newWindow() }
+    @objc func menuReopenClosed(_ sender: Any?) { manager.reopenClosed() }
+
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        menuItem.action != #selector(menuReopenClosed) || manager.hasClosedItems
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        manager.fillRecentlyClosed(menu)
     }
 
     /// Quitting in the middle of an operation is asked about, and then waits for it to stop.
@@ -116,7 +102,7 @@ import ExplorerCore
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        browser?.saveState()
+        manager.saveForQuit()
         if !options.uiTest { UserDefaults.standard.set(keepAwake.keepsDisplayOn, forKey: Self.keepDisplayOnKey) }
         keepAwake.stop()
     }
@@ -172,6 +158,13 @@ import ExplorerCore
             menu.addItem(withTitle: title, action: nil, keyEquivalent: "").submenu = child
             return child
         }
+        add("New Window", #selector(AppDelegate.menuNewWindow), to: menu, key: "n")
+        add("New Tab", #selector(BrowserWindowController.menuNewTab), to: menu, key: "t")
+        add("Close Tab", #selector(BrowserWindowController.menuCloseTab), to: menu, key: "w")
+        add("Reopen Closed Tab", #selector(AppDelegate.menuReopenClosed), to: menu, key: "t",
+            modifiers: [.command, .shift])
+        submenu("Recently Closed").delegate = self
+        menu.addItem(.separator())
         add("New Folder", #selector(BrowserWindowController.menuNewFolder), to: menu, key: "n",
             modifiers: [.command, .shift])
         menu.addItem(withTitle: "New", action: nil, keyEquivalent: "").submenu = templates.menu
@@ -223,7 +216,10 @@ import ExplorerCore
         let menu = NSMenu(title: "Window")
         menu.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
         menu.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
-        menu.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        let close = menu.addItem(
+            withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w"
+        )
+        close.keyEquivalentModifierMask = [.command, .shift]
         return menu
     }
 

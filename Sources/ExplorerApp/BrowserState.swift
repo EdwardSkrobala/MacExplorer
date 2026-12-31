@@ -38,6 +38,21 @@ import os
     var positionToRestore: FolderPosition?
     private var memory = PositionMemory()
 
+    /// A background or closed tab: nothing is watched or listed for it until it is shown again.
+    private(set) var isSuspended = false
+
+    func suspend() {
+        isSuspended = true
+        stopWatching()
+    }
+
+    /// Without `reloading`, the caller does the listing.
+    func activate(reloading: Bool = true) {
+        guard isSuspended else { return }
+        isSuspended = false
+        if reloading { reload() }
+    }
+
     var showHidden: Bool {
         didSet {
             guard showHidden != oldValue else { return }
@@ -156,6 +171,7 @@ import os
 
     /// Lists the current folder, and from then on again whenever it changes.
     func reload() {
+        guard !isSuspended else { return }
         // A listing that failed may have left nothing to watch, so try again.
         if watchedPath != history.current.lexicalPath || listingError != nil { watchCurrentFolder() }
         load()
@@ -174,6 +190,7 @@ import os
 
     private func watchCurrentFolder() {
         stopWatching()
+        guard !isSuspended else { return }
         let watch = watch
         let folder = history.current
         // Whether it has changed or gone, the listing is what tells.

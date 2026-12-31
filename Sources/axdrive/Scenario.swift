@@ -22,6 +22,7 @@ enum StepAction {
     case shell(String)
     case mouseClick(Target)
     case rightClick(Target)
+    case openClick(text: String, middle: Bool)
     case drag(from: Target, to: Target, via: Target?, holdMs: Int)
     case chooseMenuItem(String)
     case menuBar([String])
@@ -121,6 +122,8 @@ struct Step {
         // The window's part of the screen, so that an open menu is in the picture.
         case "screenshotScreen": action = .screenshotScreen(name: try fileName())
         case "mouseClick": action = .mouseClick(try Target(json: value))
+        // On the text shown: where ⌘-click opens a folder in a tab.
+        case "middleClick", "commandClick": action = .openClick(text: try string(), middle: name == "middleClick")
         case "rightClick": action = .rightClick(try Target(json: value))
         case "drag":
             let ends = value as? [String: Any]

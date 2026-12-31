@@ -299,6 +299,17 @@ struct Runner {
             try checkMouse(at: at)
             try MouseSender.click(at)
             settle()
+        case .openClick(let text, let middle):
+            var found: CGRect?
+            try eventually(step.timeoutMs) { _ in
+                found = client.frameInMainWindow(ofText: text)
+                return found == nil ? "no \"\(text)\" to click" : nil
+            }
+            guard let found else { return }
+            let at = CGPoint(x: found.minX + 8, y: found.midY)
+            try checkMouse(at: at)
+            try MouseSender.openClick(at, middle: middle)
+            settle()
         case .rightClick(let target):
             try openContextMenu(on: target, timeoutMs: step.timeoutMs)
         case .contextMenu(let target, let path):

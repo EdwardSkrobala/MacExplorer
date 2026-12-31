@@ -1,0 +1,132 @@
+{
+  "name": "tab-drag",
+  "open": "$BUILD/tabs-84",
+  "setup": [
+    "rm -rf '$BUILD/tabs-84' && mkdir -p '$BUILD/tabs-84/mx-alpha/mx-deep' '$BUILD/tabs-84/mx-beta' && echo f > '$BUILD/tabs-84/mx-file.txt' && echo a > '$BUILD/tabs-84/mx-alpha/mx-deep/in.txt'"
+  ],
+  "cleanup": [
+    "rm -rf '$BUILD/tabs-84'"
+  ],
+  "steps": [
+    {
+      "assertRowCount": {
+        "id": "fileTable",
+        "equals": 3
+      }
+    },
+    {
+      "middleClick": "mx-alpha"
+    },
+    {
+      "middleClick": "mx-beta"
+    },
+    {
+      "assertValue": {
+        "id": "tab2",
+        "contains": "mx-beta"
+      }
+    },
+    {
+      "drag": {
+        "from": {
+          "id": "tab2"
+        },
+        "to": {
+          "id": "tab0"
+        }
+      }
+    },
+    {
+      "assertValue": {
+        "id": "tab0",
+        "contains": "mx-beta, selected"
+      }
+    },
+    {
+      "assertValue": {
+        "id": "tab1",
+        "contains": "tabs-84"
+      }
+    },
+    {
+      "assertValue": {
+        "id": "tab2",
+        "contains": "mx-alpha"
+      }
+    },
+    {
+      "key": "3",
+      "mods": [
+        "command"
+      ]
+    },
+    {
+      "assertValue": {
+        "id": "addressBar",
+        "equals": "$BUILD/tabs-84/mx-alpha"
+      }
+    },
+    {
+      "key": "return",
+      "mods": []
+    },
+    {
+      "assertValue": {
+        "id": "addressBar",
+        "equals": "$BUILD/tabs-84/mx-alpha/mx-deep"
+      }
+    },
+    {
+      "drag": {
+        "from": {
+          "id": "tab2"
+        },
+        "to": {
+          "id": "fileTable"
+        }
+      }
+    },
+    {
+      "assertValue": {
+        "id": "tab0",
+        "contains": "mx-deep, selected"
+      }
+    },
+    {
+      "assertValue": {
+        "id": "addressBar",
+        "equals": "$BUILD/tabs-84/mx-alpha/mx-deep"
+      }
+    },
+    {
+      "screenshotScreen": "tabs-dragged-out"
+    },
+    {
+      "key": "[",
+      "mods": [
+        "command"
+      ]
+    },
+    {
+      "assertValue": {
+        "id": "addressBar",
+        "equals": "$BUILD/tabs-84/mx-alpha"
+      }
+    },
+    {
+      "key": "w",
+      "mods": [
+        "command"
+      ]
+    },
+    {
+      "assertValue": {
+        "id": "tab1",
+        "contains": "tabs-84"
+      }
+    },
+    {
+      "assertHidden": "tab2"
+    }
+  ]
+}

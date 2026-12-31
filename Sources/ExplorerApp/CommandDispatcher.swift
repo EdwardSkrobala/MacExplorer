@@ -43,6 +43,7 @@ import ExplorerCore
     private static let oncePerPress: Set<Command> = [
         .openSelection, .moveToTrash, .deletePermanently, .rename, .newFolder, .newTextDocument, .duplicate,
         .compress, .extract, .mergeInto, .copy, .cut, .paste, .pasteMove, .openTerminal, .keepAwake,
+        .newTab, .closeTab, .newWindow, .reopenClosed, .openInNewWindow,
     ]
 }
 

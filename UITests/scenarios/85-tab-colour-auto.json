@@ -1,0 +1,67 @@
+{
+  "name": "tab-colour-auto",
+  "open": "$BUILD/tabs-85",
+  "setup": [
+    "rm -rf '$BUILD/tabs-85' && mkdir -p '$BUILD/tabs-85/mx-alpha/mx-deep' '$BUILD/tabs-85/mx-beta' && echo f > '$BUILD/tabs-85/mx-file.txt' && echo a > '$BUILD/tabs-85/mx-alpha/mx-deep/in.txt'",
+    "mkdir -p '$BUILD/tabs-85/.git'"
+  ],
+  "cleanup": [
+    "rm -rf '$BUILD/tabs-85'"
+  ],
+  "steps": [
+    {
+      "assertRowCount": {
+        "id": "fileTable",
+        "equals": 3
+      }
+    },
+    {
+      "assertValue": {
+        "id": "tab0",
+        "contains": "colour "
+      }
+    },
+    {
+      "middleClick": "mx-alpha"
+    },
+    {
+      "assertValue": {
+        "id": "tab1",
+        "contains": "colour "
+      }
+    },
+    {
+      "screenshot": "tabs-auto-colour"
+    },
+    {
+      "contextMenu": {
+        "id": "tab1",
+        "item": [
+          "Colour",
+          "Red"
+        ]
+      }
+    },
+    {
+      "assertValue": {
+        "id": "tab1",
+        "contains": "colour Red"
+      }
+    },
+    {
+      "contextMenu": {
+        "id": "tab1",
+        "item": [
+          "Colour",
+          "Automatic"
+        ]
+      }
+    },
+    {
+      "assertValue": {
+        "id": "tab1",
+        "contains": "colour "
+      }
+    }
+  ]
+}

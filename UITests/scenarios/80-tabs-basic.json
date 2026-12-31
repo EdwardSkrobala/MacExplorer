@@ -1,0 +1,166 @@
+{
+  "name": "tabs-basic",
+  "open": "$BUILD/tabs-80",
+  "setup": [
+    "rm -rf '$BUILD/tabs-80' && mkdir -p '$BUILD/tabs-80/mx-alpha/mx-deep' '$BUILD/tabs-80/mx-beta' && echo f > '$BUILD/tabs-80/mx-file.txt' && echo a > '$BUILD/tabs-80/mx-alpha/mx-deep/in.txt'"
+  ],
+  "cleanup": [
+    "rm -rf '$BUILD/tabs-80'"
+  ],
+  "steps": [
+    {
+      "assertRowCount": {
+        "id": "fileTable",
+        "equals": 3
+      }
+    },
+    {
+      "assertValue": {
+        "id": "tab0",
+        "contains": "tabs-80"
+      }
+    },
+    {
+      "assertHidden": "tab1"
+    },
+    {
+      "key": "t",
+      "mods": [
+        "command"
+      ]
+    },
+    {
+      "assertValue": {
+        "id": "tab1",
+        "contains": "selected"
+      }
+    },
+    {
+      "key": "w",
+      "mods": [
+        "command"
+      ]
+    },
+    {
+      "assertHidden": "tab1"
+    },
+    {
+      "middleClick": "mx-alpha"
+    },
+    {
+      "assertValue": {
+        "id": "tab1",
+        "contains": "mx-alpha"
+      }
+    },
+    {
+      "assertValue": {
+        "id": "tab0",
+        "contains": "selected"
+      }
+    },
+    {
+      "assertValue": {
+        "id": "addressBar",
+        "equals": "$BUILD/tabs-80"
+      }
+    },
+    {
+      "commandClick": "mx-beta"
+    },
+    {
+      "assertValue": {
+        "id": "tab2",
+        "contains": "mx-beta"
+      }
+    },
+    {
+      "assertValue": {
+        "id": "addressBar",
+        "equals": "$BUILD/tabs-80"
+      }
+    },
+    {
+      "screenshot": "tabs-three"
+    },
+    {
+      "key": "tab",
+      "mods": [
+        "control"
+      ]
+    },
+    {
+      "assertValue": {
+        "id": "addressBar",
+        "equals": "$BUILD/tabs-80/mx-alpha"
+      }
+    },
+    {
+      "key": "tab",
+      "mods": [
+        "control",
+        "shift"
+      ]
+    },
+    {
+      "assertValue": {
+        "id": "addressBar",
+        "equals": "$BUILD/tabs-80"
+      }
+    },
+    {
+      "key": "9",
+      "mods": [
+        "command"
+      ]
+    },
+    {
+      "assertValue": {
+        "id": "addressBar",
+        "equals": "$BUILD/tabs-80/mx-beta"
+      }
+    },
+    {
+      "key": "1",
+      "mods": [
+        "command"
+      ]
+    },
+    {
+      "assertValue": {
+        "id": "addressBar",
+        "equals": "$BUILD/tabs-80"
+      }
+    },
+    {
+      "key": "2",
+      "mods": [
+        "command"
+      ]
+    },
+    {
+      "assertValue": {
+        "id": "addressBar",
+        "equals": "$BUILD/tabs-80/mx-alpha"
+      }
+    },
+    {
+      "assertFocused": "fileTable"
+    },
+    {
+      "key": "w",
+      "mods": [
+        "command"
+      ]
+    },
+    {
+      "assertHidden": "tab2"
+    },
+    {
+      "assertValue": {
+        "id": "addressBar",
+        "equals": "$BUILD/tabs-80/mx-beta"
+      }
+    }
+  ]
+}
