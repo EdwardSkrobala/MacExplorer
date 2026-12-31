@@ -1,0 +1,175 @@
+{
+  "name": "tabs-many",
+  "open": "$BUILD/tabs-86",
+  "setup": [
+    "rm -rf '$BUILD/tabs-86' && mkdir -p '$BUILD/tabs-86'"
+  ],
+  "cleanup": [
+    "rm -rf '$BUILD/tabs-86'"
+  ],
+  "steps": [
+    {
+      "assertRowCount": {
+        "id": "fileTable",
+        "equals": 0
+      }
+    },
+    {
+      "key": "t",
+      "mods": [
+        "command"
+      ]
+    },
+    {
+      "key": "t",
+      "mods": [
+        "command"
+      ]
+    },
+    {
+      "key": "t",
+      "mods": [
+        "command"
+      ]
+    },
+    {
+      "key": "t",
+      "mods": [
+        "command"
+      ]
+    },
+    {
+      "key": "t",
+      "mods": [
+        "command"
+      ]
+    },
+    {
+      "key": "t",
+      "mods": [
+        "command"
+      ]
+    },
+    {
+      "key": "t",
+      "mods": [
+        "command"
+      ]
+    },
+    {
+      "key": "t",
+      "mods": [
+        "command"
+      ]
+    },
+    {
+      "key": "t",
+      "mods": [
+        "command"
+      ]
+    },
+    {
+      "key": "t",
+      "mods": [
+        "command"
+      ]
+    },
+    {
+      "key": "t",
+      "mods": [
+        "command"
+      ]
+    },
+    {
+      "key": "t",
+      "mods": [
+        "command"
+      ]
+    },
+    {
+      "key": "t",
+      "mods": [
+        "command"
+      ]
+    },
+    {
+      "key": "t",
+      "mods": [
+        "command"
+      ]
+    },
+    {
+      "key": "t",
+      "mods": [
+        "command"
+      ]
+    },
+    {
+      "key": "t",
+      "mods": [
+        "command"
+      ]
+    },
+    {
+      "key": "t",
+      "mods": [
+        "command"
+      ]
+    },
+    {
+      "key": "t",
+      "mods": [
+        "command"
+      ]
+    },
+    {
+      "key": "t",
+      "mods": [
+        "command"
+      ]
+    },
+    {
+      "assertValue": {
+        "id": "tab19",
+        "contains": "selected"
+      }
+    },
+    {
+      "screenshot": "tabs-many"
+    },
+    {
+      "mouseClick": {
+        "id": "newTab"
+      }
+    },
+    {
+      "assertValue": {
+        "id": "tab20",
+        "contains": "selected"
+      }
+    },
+    {
+      "key": "1",
+      "mods": [
+        "command"
+      ]
+    },
+    {
+      "assertValue": {
+        "id": "tab0",
+        "contains": "selected"
+      }
+    },
+    {
+      "mouseClick": {
+        "id": "newTab"
+      }
+    },
+    {
+      "assertValue": {
+        "id": "tab21",
+        "contains": "selected"
+      }
+    }
+  ]
+}

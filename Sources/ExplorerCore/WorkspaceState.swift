@@ -17,7 +17,7 @@ public struct WorkspaceState: Codable, Equatable, Sendable {
 
     private static let version = 1
     /// A larger file is not read, so that it cannot delay the launch.
-    public static let sizeLimit = 16 * 1024 * 1024
+    public static let sizeLimit = 1024 * 1024
 
     public static var defaultFile: URL {
         URL.applicationSupportDirectory.appending(path: "MacExplorer/Workspace.json", directoryHint: .notDirectory)

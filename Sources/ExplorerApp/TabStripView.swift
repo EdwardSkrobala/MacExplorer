@@ -39,10 +39,16 @@ final class TabStripView: NSVisualEffectView {
     private static let pinnedWidth: CGFloat = 36
     private static let maximumWidth: CGFloat = 200
     private static let newWidth: CGFloat = 28
+    /// Narrower, and the close button would take the middle of the tab.
+    private static let minimumWidth: CGFloat = 60
+    /// Kept empty at the right, as the window is dragged by the empty part of the strip.
+    private static let dragGap: CGFloat = 60
 
     private var items: [TabStripItem] = []
     private var tabs: [TabView] = []
     private let newButton = NSButton()
+    /// The leftmost tab shown, when they do not all fit.
+    private var first = 0
 
     init() {
         super.init(frame: .zero)
@@ -101,15 +107,27 @@ final class TabStripView: NSVisualEffectView {
         super.layout()
         let pinned = items.count { $0.isPinned }
         let others = items.count - pinned
-        let room = bounds.width - Self.leading - CGFloat(pinned) * Self.pinnedWidth - Self.newWidth - 8
-        let width = others > 0 ? max(24, min(Self.maximumWidth, room / CGFloat(others))) : 0
-        var x = Self.leading
-        for tab in tabs {
-            let w = tab.item.isPinned ? Self.pinnedWidth : width
+        let available = max(0, bounds.width - Self.leading - Self.newWidth - 8 - Self.dragGap)
+        let room = available - CGFloat(pinned) * Self.pinnedWidth
+        let width = others > 0
+            ? max(Self.minimumWidth, min(Self.maximumWidth, room / CGFloat(others))) : 0
+        let widths = items.map { $0.isPinned ? Self.pinnedWidth : width }
+        // Those that do not fit are hidden; the selected one never is.
+        func span(_ from: Int, _ to: Int) -> CGFloat { widths[from..<to].reduce(0, +) }
+        let selected = items.firstIndex { $0.isSelected } ?? 0
+        first = max(0, min(first, selected))
+        while first < selected, span(first, selected + 1) > available { first += 1 }
+        while first > 0, span(first - 1, items.count) <= available { first -= 1 }
+        var x = Self.leading - span(0, first)
+        var end = Self.leading
+        for (index, tab) in tabs.enumerated() {
+            let w = widths[index]
+            tab.isHidden = index < first || x + w > Self.leading + available + 0.5
             if !tab.isDragged { tab.frame = NSRect(x: x, y: (bounds.height - 28) / 2, width: w - 2, height: 28) }
             x += w
+            if !tab.isHidden { end = x }
         }
-        newButton.frame = NSRect(x: x + 4, y: (bounds.height - 22) / 2, width: 22, height: 22)
+        newButton.frame = NSRect(x: end + 4, y: (bounds.height - 22) / 2, width: 22, height: 22)
     }
 
     /// Where a tab dropped at this point of the strip goes.

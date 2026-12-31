@@ -48,6 +48,14 @@ public struct ClosedItemsStore: Codable, Equatable, Sendable {
         items.indices.contains(index) ? items.remove(at: index) : nil
     }
 
+    /// Forgets the closed windows holding any of these tabs: they are back on screen.
+    public mutating func removeWindows(sharing ids: Set<UUID>) {
+        items.removeAll { item in
+            guard case .window(let window) = item else { return false }
+            return window.tabs.tabs.contains { ids.contains($0.id) }
+        }
+    }
+
     private static func trimmed(_ tab: Tab) -> Tab {
         var tab = tab
         tab.place.selection = []

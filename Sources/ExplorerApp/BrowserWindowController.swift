@@ -77,6 +77,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
     // MARK: - Tabs
 
     var tabCount: Int { model.tabs.count }
+    var tabIDs: [UUID] { model.tabs.map(\.id) }
 
     /// Puts the selected tab's list in the window, watching its folder and no other.
     func showActiveTab(bench: BenchProbe? = nil) {

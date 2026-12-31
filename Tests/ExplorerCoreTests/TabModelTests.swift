@@ -77,6 +77,28 @@ struct ClosedItemsStoreTests {
     }
 }
 
+struct LiveTabIDTests {
+    @Test func windowsStillOnScreenLeaveRecentlyClosed() {
+        let live = tab("a"), other = tab("b")
+        var store = ClosedItemsStore()
+        store.add(.window(.init(tabs: TabModel(tabs: [live]))))
+        store.add(.tab(other))
+        store.removeWindows(sharing: [live.id])
+        #expect(store.items.count == 1)
+        guard case .tab(let kept) = store.take() else { Issue.record("no tab"); return }
+        #expect(kept.id == other.id)
+    }
+
+    @Test func liveIDsAreReplacedKeepingOrderAndSelection() {
+        let a = tab("a", pinned: true), b = tab("b")
+        let model = TabModel(tabs: [a, b], activeIndex: 1)
+        #expect(model.reidentified(avoiding: []) == model)
+        let fresh = model.reidentified(avoiding: [b.id])
+        #expect(fresh.tabs.map(\.place) == model.tabs.map(\.place) && fresh.activeIndex == 1)
+        #expect(fresh.tabs[0].id == a.id && fresh.tabs[1].id != b.id)
+    }
+}
+
 struct WorkspaceStateTests {
     private func state() -> WorkspaceState {
         var closed = ClosedItemsStore()
@@ -102,6 +124,7 @@ struct WorkspaceStateTests {
     }
 
     @Test func corruptOrForeignDataIsNil() {
+        #expect(WorkspaceState.sizeLimit == 1024 * 1024)
         #expect(WorkspaceState.decode(Data()) == nil)
         #expect(WorkspaceState.decode(Data(count: WorkspaceState.sizeLimit + 1)) == nil)
         let other = String(decoding: state().encoded(), as: UTF8.self)

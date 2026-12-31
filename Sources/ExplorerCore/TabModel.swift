@@ -43,6 +43,15 @@ public struct TabModel: Codable, Equatable, Sendable {
         self.init(tabs: valid, activeIndex: valid.firstIndex { $0.id == active } ?? index)
     }
 
+    /// The same tabs, with a new id for each whose id is in `live`, so that no two share one.
+    public func reidentified(avoiding live: Set<UUID>) -> TabModel {
+        var model = self
+        for index in model.tabs.indices where live.contains(model.tabs[index].id) {
+            model.tabs[index].id = UUID()
+        }
+        return model
+    }
+
     public var active: Tab? { tabs.indices.contains(activeIndex) ? tabs[activeIndex] : nil }
 
     public subscript(id: UUID) -> Tab? { tabs.first { $0.id == id } }

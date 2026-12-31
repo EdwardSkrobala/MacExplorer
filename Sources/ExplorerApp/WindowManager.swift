@@ -86,6 +86,7 @@ import ExplorerCore
                 }
                 restored.append(front)
             }
+            closed.removeWindows(sharing: Set(restored.flatMap { $0.tabs.tabs.map(\.id) }))
             if restored.isEmpty { restored = [Self.window(at: options.openPath ?? .homeDirectory)] }
             isStarted = true
             // Back to front, so that the last ends up in front.
@@ -105,6 +106,8 @@ import ExplorerCore
 
     // MARK: - Windows
 
+    private var liveIDs: Set<UUID> { Set(windows.flatMap(\.tabIDs)) }
+
     var hasNoWindows: Bool { isStarted && windows.isEmpty }
 
     /// The one in front.
@@ -118,6 +121,9 @@ import ExplorerCore
         _ state: WorkspaceState.Window, contents: [TabContent] = [], origin: NSPoint? = nil
     ) -> BrowserWindowController {
         let previous = front?.window?.frame
+        // A detached tab, which brings its content, is no longer live and keeps its id.
+        var state = state
+        state.tabs = state.tabs.reidentified(avoiding: liveIDs)
         let controller = BrowserWindowController(manager: self, tabs: state.tabs, contents: contents)
         if let window = controller.window {
             if options.uiTest {
@@ -185,7 +191,8 @@ import ExplorerCore
         if let target = ordered.first(where: { $0.stripContains(point) }) {
             let index = target.stripIndex(at: point, excluding: id)
             if target === source { return source.move(id, to: index) }
-            guard let (tab, content) = source.detach(id) else { return }
+            // Checked first: a tab detached and then not taken would be lost.
+            guard !target.tabIDs.contains(id), let (tab, content) = source.detach(id) else { return }
             target.insert(tab, content: content, at: index)
             target.window?.makeKeyAndOrderFront(nil)
         } else {
@@ -213,7 +220,8 @@ import ExplorerCore
     func reopenClosed(at index: Int = 0) {
         guard isStarted, let item = closed.take(at: index) else { return }
         switch item {
-        case .tab(let tab):
+        case .tab(var tab):
+            if liveIDs.contains(tab.id) { tab.id = UUID() }
             if let front {
                 front.insert(tab, content: nil, at: nil)
                 front.window?.makeKeyAndOrderFront(nil)
