@@ -771,14 +771,18 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
     // MARK: QLPreviewPanelDelegate
 
     /// Takes over the panel so its keys reach the window's command handling, and so the arrows and
-    /// Space keep working while it is open.
+    /// Space keep working while it is open. Only key-downs: the key-up of the Space that opened
+    /// the panel also arrives here, and must not close it again at once.
     func previewPanel(_ panel: QLPreviewPanel!, handle event: NSEvent!) -> Bool {
-        let bare = event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty
+        guard event.type == .keyDown else { return false }
+        // Arrow keys carry the numeric-pad and fn bits on real hardware too, so only the
+        // modifiers that change what a key means block the hand-off.
+        let blocked = event.modifierFlags.intersection([.control, .option, .command])
         switch event.keyCode {
         case 125, 126:  // up and down arrows move the selection, which moves the preview
-            if bare { fileTable.forwardSelectionKey(event); return true }
+            if blocked.isEmpty { fileTable.forwardSelectionKey(event); return true }
         case 49:  // space toggles the preview closed
-            if bare { closeQuickLook(); return true }
+            if blocked.isEmpty { closeQuickLook(); return true }
         default:
             break
         }

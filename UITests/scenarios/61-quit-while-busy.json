@@ -1,7 +1,7 @@
 {
   "name": "quit-while-busy",
   "setup": ["mkfile 300m build/opsfixtures/mxops-big.bin"],
-  "cleanup": ["rm -f \"$BUILD/opsfixtures/mxops-big.bin\" \"$BUILD/opsfixtures/mxops-big - Copy.bin\""],
+  "cleanup": ["rm -f \"$BUILD/opsfixtures/mxops-big.bin\" \"$BUILD/opsfixtures/mxops-big - Copy.bin\" \"$BUILD/opsfixtures\"/.macexplorer-*.partial"],
   "env": {"EXPLORER_UI_COPY_RATE": "5000000"},
   "open": "$BUILD/opsfixtures",
   "steps": [
