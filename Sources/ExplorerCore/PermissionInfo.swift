@@ -80,14 +80,37 @@ public struct PermissionInfo: Sendable, Equatable {
         }
     }
 
+    // The `_r` calls: the plain ones share one static buffer between all threads.
     private static func userName(uid: uid_t) -> String? {
-        guard let passwd = getpwuid(uid) else { return nil }
-        return String(cString: passwd.pointee.pw_name)
+        var entry = passwd()
+        var found: UnsafeMutablePointer<passwd>?
+        return withEntryBuffer { buffer in
+            let code = getpwuid_r(uid, &entry, buffer.baseAddress, buffer.count, &found)
+            return (code, code == 0 && found != nil ? String(cString: entry.pw_name) : nil)
+        }
     }
 
     private static func groupName(gid: gid_t) -> String? {
-        guard let group = getgrgid(gid) else { return nil }
-        return String(cString: group.pointee.gr_name)
+        var entry = Darwin.group()
+        var found: UnsafeMutablePointer<Darwin.group>?
+        return withEntryBuffer { buffer in
+            let code = getgrgid_r(gid, &entry, buffer.baseAddress, buffer.count, &found)
+            return (code, code == 0 && found != nil ? String(cString: entry.gr_name) : nil)
+        }
+    }
+
+    /// Runs `body` with a bigger buffer for as long as it answers ERANGE: groups with many
+    /// members need a lot of room.
+    private static func withEntryBuffer(
+        _ body: (UnsafeMutableBufferPointer<CChar>) -> (code: Int32, name: String?)
+    ) -> String? {
+        var size = 4096
+        while true {
+            var buffer = [CChar](repeating: 0, count: size)
+            let result = buffer.withUnsafeMutableBufferPointer { body($0) }
+            guard result.code == ERANGE, size < 1 << 22 else { return result.name }
+            size *= 4
+        }
     }
 
     private static func hasExtendedACL(_ path: String) -> Bool {
