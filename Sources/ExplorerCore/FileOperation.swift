@@ -78,13 +78,74 @@ public struct FolderAttributes: Sendable, Equatable {
     var extended: [String: Data] = [:]
 }
 
+/// Which item was at a path, whatever it is called.
+struct FileIdentity: Sendable, Equatable {
+    let device: dev_t
+    let inode: ino_t
+
+    init(_ info: stat) {
+        device = info.st_dev
+        inode = info.st_ino
+    }
+
+    /// Nil if there is nothing at `path`.
+    init?(at path: String) {
+        guard let info = FileSystem.info(path) else { return nil }
+        self.init(info)
+    }
+}
+
+extension UndoStep {
+    /// Where the item that reverting acts on is now; nil if reverting makes a new one.
+    var actsOn: URL? {
+        switch self {
+        case let .moveBack(from, _), let .renameBack(from, _): from
+        case let .trashCreated(url): url
+        case let .restoreFromTrash(trashURL, _): trashURL
+        case .recreateFolder: nil
+        }
+    }
+}
+
+/// A step and the item it was recorded for.
+struct RecordedStep: Sendable, Equatable {
+    let step: UndoStep
+    let identity: FileIdentity?
+
+    /// Records which item is there now.
+    init(_ step: UndoStep) {
+        self.step = step
+        identity = step.actsOn.flatMap { FileIdentity(at: FileSystem.path($0)) }
+    }
+}
+
 public struct UndoRecord: Sendable, Equatable {
     public let title: String
     public let steps: [UndoStep]
+    /// One for each step. Reverting refuses to act if another item is there by now; nil is not checked.
+    private(set) var identities: [FileIdentity?]
 
     public init(title: String, steps: [UndoStep]) {
         self.title = title
         self.steps = steps
+        identities = steps.map { _ in nil }
+    }
+
+    init(title: String, recorded: [RecordedStep]) {
+        self.title = title
+        steps = recorded.map(\.step)
+        identities = recorded.map(\.identity)
+    }
+
+    /// Without the identities of what is at or below `paths`, where new copies have been made.
+    func forgettingIdentities(under paths: [String]) -> UndoRecord {
+        var record = self
+        for (index, step) in steps.enumerated() {
+            guard let url = step.actsOn else { continue }
+            let path = FileSystem.path(url)
+            if paths.contains(where: { path == $0 || path.hasPrefix($0 + "/") }) { record.identities[index] = nil }
+        }
+        return record
     }
 }
 
@@ -99,6 +160,8 @@ public struct OperationResult: Sendable {
     /// The operation that would do again exactly what `undo` reverts: narrowed to the items that
     /// were done if the run fell short, nil if that cannot be told apart.
     let redo: FileOperation?
+    /// Where a revert had to make new items, having no way to move the old ones back.
+    var rebuilt: [String] = []
 }
 
 final class CancelFlag: Sendable {
