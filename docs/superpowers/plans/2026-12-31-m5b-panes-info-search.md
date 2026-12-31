@@ -73,7 +73,7 @@
 ### Task 3: Get Info core (hashes, xattrs, permissions read)
 
 **Files:** Create in `Sources/ExplorerCore/`: `FileHasher.swift` (`func hash(url:algorithms:progress:) async throws -> [HashAlgorithm: String]`, CryptoKit, 1 MiB chunks, cancellable), `ExtendedAttributes.swift` (list/read/write/remove with `XATTR_NOFOLLOW`; decoders for the four named attributes), `PermissionInfo.swift` (owner, group, mode, ACL entries via `acl_get_file`; Finder-style access per row; Unix string and octal). Add `FileOperation` cases `setXattr`, `removeXattr` with `UndoStep.restoreXattr(url:name:previous: Data?)`. Tests for each, using known vectors (SHA-256 of "abc" = `ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad`).
-- [ ] Tests first, then implement; `make test`; commit; update HANDOFF.
+- [x] Tests first, then implement; `make test`; commit; update HANDOFF.
 
 ### Task 4: Get Info panel
 
