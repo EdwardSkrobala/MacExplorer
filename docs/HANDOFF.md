@@ -5,7 +5,7 @@ Read this first in every session, whichever agent you are. Update it at the end 
 ## Now
 
 - **Released:** v0.6.0 (M1–M5a: browsing, file operations, Finder clipboard/drag & drop, context menu, views/badges/tags/keep awake, tabs and windows). `main` = latest release. No branch in progress.
-- **Next milestone: M5b.** No plan yet: write `docs/superpowers/plans/<date>-m5b-<name>.md` in the same format as `2026-12-31-m5a-tabs-windows.md`, from spec items §16.43 (dual pane, Total Commander style), Quick Look (goal list), Get Info incl. Calculate Hash (goal 20, §11), permissions §12.24–25, extended attributes §16.46, wildcard search §14.35, sessions §14.36, frequent folders §14.37, processes using a file §14.39, Tags… editor + sidebar Tags §12.23. Split it if large (e.g. M5b-1 dual pane + Quick Look + Get Info basics; M5b-2 the rest). Branch `m5b-…` from main.
+- **Next milestone: M5b**, plan ready: `docs/superpowers/plans/2026-12-31-m5b-panes-info-search.md` (12 tasks; Part 1 → v0.7.0 = tasks 1–5, Part 2 → v0.8.0 = tasks 6–12). Create branch `m5b-panes-info-search` from `main` and start with **Task 1 (dual pane)**. One task per session; tick the plan's checkboxes as you go. Tasks 6–7 (admin elevation) are security-sensitive: prefer Claude for them or for their review.
 - **Then M6:** Settings (every key binding, options, terminal picker, tab colour rules UI), customizable toolbar, split/join, default folder viewer.
 
 ## Open issues carried forward
@@ -19,6 +19,8 @@ Read this first in every session, whichever agent you are. Update it at the end 
 - Full lists: `docs/superpowers/notes/m*-carryover.md`.
 
 ## Log
+
+- 2026-12-31 — M5b plan written by Claude for the local agent. Next: Task 1.
 
 - 2026-12-31 — M5a must-fix done (c567618); v0.6.0 released by Claude. Next: M5b plan.
 
