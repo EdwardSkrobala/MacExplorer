@@ -8,7 +8,7 @@ Read this first in every session, whichever agent you are. Update it at the end 
 - Scenario fixes that came with it: `91-quick-look` waits for the preview window with a retry loop (the panel takes up to ~2.5 s to composite — QuickLookUIService attach); `50-trash-undo` presses Space twice (open then close) because Space now opens the panel; `61-quit-while-busy` cleanup also removes the `.macexplorer-*.partial` staging file a stopped copy leaves behind.
 - Gate 2026-12-31: `make test` 373+6 pass (Qwen reported 430; Claude re-ran: 373 — always paste the real line); `make ui-check` 67/67; `make bench` 6/7 (idle memory 86 MB, environmental — see Open issues).
 - Task 2 reviewed by Claude: code fixes correct; scenarios 91, 50, 61 pass.
-- **Next: Task 3 step 2 (ExtendedAttributes, read side)** from `docs/qwen-tasks/m5b-task3.md`. Step 1 (FileHasher) done (5f8fcc8): `FileHasher.hash(url:algorithms:progress:)` in ExplorerCore — CryptoKit streaming, 1 MiB chunks, cancellable, folders refused; 5 tests with the brief's exact vectors. Gate: make test 378+6 pass; bench 6/7 (idle memory 87 MB, environmental, unchanged); ui-check not run (brief: core-only step, no UI changes).
+- **Next: Task 3 step 3 (PermissionInfo, read only)** from `docs/qwen-tasks/m5b-task3.md`. Steps 1–2 done: FileHasher (5f8fcc8), ExtendedAttributes read side (51299dd) — `names(of:)`/`value(_:of:)`/`display(_:_)` with `XATTR_NOFOLLOW`, plist decoders for wherefroms/user tags, hex fallback; 6 tests. Gate: make test 384+6 pass; bench 6/7 (idle memory 86 MB, environmental, unchanged); ui-check not run (brief: core-only steps, no UI changes).
 - Tasks 6–7 (admin password) are security-sensitive: use Claude for them or for their review.
 
 ## Open issues carried forward
@@ -27,6 +27,8 @@ Read this first in every session, whichever agent you are. Update it at the end 
 - Full lists: `docs/superpowers/notes/m*-carryover.md`.
 
 ## Log
+
+- 2026-12-31 — Task 3 step 2 (ExtendedAttributes read side) done by Cline (51299dd): `Sources/ExplorerCore/ExtendedAttributes.swift` + 6 tests (set/read-back, missing → nil, wherefroms two lines, user-tag colour suffix stripped, symlink NOFOLLOW proof, hex fallback). No write functions yet — those come with step 4 through the engine. Gate: make test 384+6 pass; bench 6/7 (idle memory environmental); ui-check skipped per the brief. Next: step 3, PermissionInfo read only.
 
 - 2026-12-31 — Task 3 step 1 (FileHasher) done by Cline (5f8fcc8): `Sources/ExplorerCore/FileHasher.swift` + 5 tests (known "abc" vectors, empty file, 3 MiB streamed file with progress, single-algorithm dict, folder throws). One test-data bug caught by the progress assertion (256-byte pattern repeated 3× is 768 bytes, not 3 MiB — now 12,288×). Gate: make test 378+6 pass; bench 6/7 (idle memory environmental); ui-check skipped per the brief (core-only). Next: step 2, ExtendedAttributes read side.
 
