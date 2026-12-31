@@ -3,13 +3,10 @@
 Read this first in every session, whichever agent you are. Update it at the end of a task or session and commit it. Newest entry at the top of "Log".
 
 ## Now
-- Branch `m5b-panes-info-search`. Task 1 (dual pane) done. **Task 2 (Quick Look) done and verified.**
-- Task 2 state: Space → `.quickLook` command (KeyBindings, appended), `toggleQuickLook()` + QLPreviewPanel data source/delegate in `BrowserWindowController.swift` (responder-chain control via `acceptsPreviewPanelControl`), arrows forwarded through `FileTableViewController.forwardSelectionKey(_:)`. Two real bugs found while verifying and fixed: (1) the key-up of the Space that opened the panel also reached the panel's delegate and closed it again at once — the delegate now handles key-downs only; (2) the "bare key" check used `deviceIndependentFlagsMask`, which includes the numeric-pad and fn bits that real arrow keys carry, so arrows were never forwarded — now only control/option/command block the hand-off.
-- Scenario fixes that came with it: `91-quick-look` waits for the preview window with a retry loop (the panel takes up to ~2.5 s to composite — QuickLookUIService attach); `50-trash-undo` presses Space twice (open then close) because Space now opens the panel; `61-quit-while-busy` cleanup also removes the `.macexplorer-*.partial` staging file a stopped copy leaves behind.
-- Gate 2027-01-01 after the gate fixes: `make test` 398+6 pass; `make ui-check` 67/67; `make bench` 6/7 (idle memory 79 MB, environmental — see Open issues).
-- Task 2 reviewed by Claude: code fixes correct; scenarios 91, 50, 61 pass.
-- **Gate-review fixes done** (I1–I5, plus M3, M4 and the weak undo test): FileHasher, xattr writes, PermissionInfo, Quick Look ownership and pane focus. **Next: release v0.7.0, then Task 4 (Get Info panel)** — plan Task 3 is ticked (5f8fcc8, 51299dd, b3fae06, 492244d). Task 4 is the first UI task and needs scenario `92-get-info.json`.
-- Task 3 step 4 decision: `UndoStep.restoreXattr` uses the **strict** dev+inode identity branch in `FileIdentity.stillStands` (not the lenient `.restoreTags` branch), so undo refuses when the file was replaced in place. The brief's swapped-file test ("undo fails and doesn't write") requires this; the lenient branch would write to the replacement. Cost if wrong: after an editor saves a file in place (new inode), undoing an xattr change refuses instead of following the new file — the safe direction, but the user must re-apply.
+- **v0.7.0 released 2027-01-01** (dual pane, Quick Look, Get Info core; gate review by Fable, fixes I1–I5 done). `main` = v0.7.0. Cask updated.
+- Work continues on branch `m5b-panes-info-search` (re-created from main after the merge).
+- Verified at release: `make test` 398+6 pass; `make ui-check` 67/67; `make bench` 6/7 — idle memory ~80 MB, which v0.6.0 also measures on this Mac now (environmental; heap-dominated). Budget decision still open: reboot and re-measure, or re-baseline.
+- **Next: Task 4 (Get Info panel, ⌘I)** from the M5b plan, using the core APIs FileHasher / ExtendedAttributes / PermissionInfo and `FileOperation.setXattr/removeXattr`. All disk work off the main thread. UI task: needs `make ui-check` and scenario `92-get-info.json`. Hand-test before Task 4: Quick Look with two windows open (close the non-owning window, hand the preview between windows).
 - Tasks 6–7 (admin password) are security-sensitive: use Claude for them or for their review.
 
 ## Open issues carried forward
