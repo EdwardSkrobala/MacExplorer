@@ -67,8 +67,8 @@
 ### Task 2: Quick Look
 
 **Files:** `Sources/ExplorerApp/FileTableViewController.swift` (`QLPreviewPanelDataSource`/`Delegate` via `acceptsPreviewPanelControl`/`beginPreviewPanelControl`), `KeyBindings.swift` (append `quickLook` = Space), `CommandDispatcher.swift`. Scenario `91-quick-look.json` (Space opens the panel, ↓ changes the previewed item, Space or Esc closes it).
-- [ ] Space with table focus toggles the panel for the selection. Arrow keys move the selection while it's open and the panel follows. Type-to-select must still work for letters. Space must no longer mark a selection as the user's (keep the M3 rule).
-- [ ] `make test`, `make ui-check`, `make bench`; commit; update HANDOFF.
+- [x] Space with table focus toggles the panel for the selection. Arrow keys move the selection while it's open and the panel follows. Type-to-select must still work for letters. Space must no longer mark a selection as the user's (keep the M3 rule).
+- [x] `make test`, `make ui-check`, `make bench`; commit; update HANDOFF. (test 430+6; ui-check 67/67; bench: idle memory fails on the unchanged baseline too, see HANDOFF.)
 
 ### Task 3: Get Info core (hashes, xattrs, permissions read)
 

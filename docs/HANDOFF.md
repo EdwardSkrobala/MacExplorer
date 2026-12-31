@@ -3,18 +3,18 @@
 Read this first in every session, whichever agent you are. Update it at the end of a task or session and commit it. Newest entry at the top of "Log".
 
 ## Now
-- Branch `m5b-panes-info-search`. Task 1 (dual pane) done. **Task 2 (Quick Look) is code-complete but NOT verified.**
-- Task 2 state: Space → `.quickLook` command (KeyBindings, appended), `toggleQuickLook()` + QLPreviewPanel data source/delegate in `BrowserWindowController.swift` (responder-chain control via `acceptsPreviewPanelControl`), arrows forwarded through `FileTableViewController.forwardSelectionKey(_:)`. `make test` passes (373+6).
-- **Open problem:** `make ui-check SCENARIO=91-quick-look` fails at step 5: System Events still counts 1 window after Space. Unknown whether (a) the panel never opens (check `isAvailable(.quickLook)` in `validate`/`CommandDispatcher`: `fileTable.isFocused`, `isListingCurrent`, `selectedItems.count == 1`), or (b) it opens but System Events doesn't list it (then check differently, e.g. `screenshotScreen` + look, or add an accessibility id to the panel).
-- Debug in this order: 1) add a temporary `NSLog` in `toggleQuickLook()`, run the scenario, read `log show --last 2m --predicate 'process == "MacExplorer"'`; 2) fix; 3) remove the log; 4) `make test`, full `make ui-check`, `make bench`; 5) tick Task 2 in the plan, commit, update this file.
-- Then Task 3 (Get Info core: FileHasher, ExtendedAttributes, PermissionInfo). It is pure ExplorerCore logic with unit tests only — the best fit for a local model. Do it in this order, one commit each: FileHasher (test vector SHA-256("abc") from the plan) → ExtendedAttributes read/list → PermissionInfo → setXattr/removeXattr FileOperation + undo.
+- Branch `m5b-panes-info-search`. Task 1 (dual pane) done. **Task 2 (Quick Look) done and verified.**
+- Task 2 state: Space → `.quickLook` command (KeyBindings, appended), `toggleQuickLook()` + QLPreviewPanel data source/delegate in `BrowserWindowController.swift` (responder-chain control via `acceptsPreviewPanelControl`), arrows forwarded through `FileTableViewController.forwardSelectionKey(_:)`. Two real bugs found while verifying and fixed: (1) the key-up of the Space that opened the panel also reached the panel's delegate and closed it again at once — the delegate now handles key-downs only; (2) the "bare key" check used `deviceIndependentFlagsMask`, which includes the numeric-pad and fn bits that real arrow keys carry, so arrows were never forwarded — now only control/option/command block the hand-off.
+- Scenario fixes that came with it: `91-quick-look` waits for the preview window with a retry loop (the panel takes up to ~2.5 s to composite — QuickLookUIService attach); `50-trash-undo` presses Space twice (open then close) because Space now opens the panel; `61-quit-while-busy` cleanup also removes the `.macexplorer-*.partial` staging file a stopped copy leaves behind.
+- Gate 2026-12-31: `make test` 430+6 pass; `make ui-check` 67/67; `make bench` 6/7 (idle memory 86 MB, environmental — see Open issues).
+- Next: Task 3 (Get Info core: FileHasher, ExtendedAttributes, PermissionInfo). It is pure ExplorerCore logic with unit tests only — the best fit for a local model. Do it in this order, one commit each: FileHasher (test vector SHA-256("abc") from the plan) → ExtendedAttributes read/list → PermissionInfo → setXattr/removeXattr FileOperation + undo.
 - Tasks 6–7 (admin password) are security-sensitive: use Claude for them or for their review.
 
 ## Open issues carried forward
 
-- **Idle memory bench now 78–80 MB (budget < 60)** — also on the unchanged v0.6.0 code (0d07275), which measured 45–48 MB earlier on 2026-12-31. Likely environmental (macOS state or framework change), not M5b code. Before v0.7.0: reboot, re-run `make bench` on main and on the branch; if main is still ~80 MB, find what grew (e.g. `footprint`/`vmmap --summary` on the bench app) and decide whether to fix it or re-baseline the budget.
-
-- **`make bench` idle_memory_mb fails: 78–80 MB against < 60.** Measured the same (80 MB) on 0d07275, before Task 1, so it is not from dual pane. Not investigated (M1 noted ~52 MB). Resolve before releasing v0.7.0.
+- **A copy stopped with quit ("Stop") leaves the hidden `.macexplorer-<uuid>.partial` staging file in the folder.** `61-quit-while-busy`'s cleanup now removes it, but the app should clean it up itself when the operation is stopped or the app quits. A failed quit-while-busy run poisons the next run's row count until that cleanup runs.
+- **ui-check environment traps seen on 2026-12-31:** a screen lock mid-run makes every later scenario fail with "could not activate app" (re-run after unlock; `CGSSessionScreenIsLocked` via `CGSessionCopyCurrentDictionary` tells the truth); a leftover MacExplorer instance from a manual launch makes scenarios that `open` the app activate the wrong instance — `pkill -x Explorer` before a ui-check run.
+- **Idle memory bench now 78–86 MB (budget < 60)** — also on the unchanged v0.6.0 code (0d07275), which measured 45–48 MB earlier on 2026-12-31. Likely environmental (macOS state or framework change), not M5b code. Before v0.7.0: reboot, re-run `make bench` on main and on the branch; if main is still ~80 MB, find what grew (e.g. `footprint`/`vmmap --summary` on the bench app) and decide whether to fix it or re-baseline the budget.
 - Dual pane: the workspace file is now version 2; v0.6.0 will not read it (starts fresh if downgraded). Recently closed tabs' second pane does not follow a volume rename. Divider drag and drag between panes have no UI scenario; try them by hand.
 - Tabs: minimum width 60 pt; tabs that don't fit are hidden with no overflow menu yet (reach them with ⌃Tab / ⌘1–9). Add an overflow menu.
 - M5a review Minors and the hand-test list: `docs/superpowers/notes/m5a-final-review.md`.
@@ -25,6 +25,8 @@ Read this first in every session, whichever agent you are. Update it at the end 
 - Full lists: `docs/superpowers/notes/m*-carryover.md`.
 
 ## Log
+
+- 2026-12-31 — Qwen4 finished M5b Task 2 (Quick Look): the panel opened but closed again at once (the opening Space's key-up hit the panel delegate) and arrows were never forwarded (the bare-key check counted the numeric-pad/fn bits real arrow keys carry); both fixed in `BrowserWindowController.previewPanel(_:handle:)`. Scenario 91 passes; 50-trash-undo and 61-quit-while-busy adjusted for the new Space binding and staging-file cleanup. Gate: make test 430+6, ui-check 67/67, bench 6/7 (idle memory environmental). Next: Task 3.
 
 - 2026-12-31 — Claude verified M5b Task 1 (88f2a5f): 373+6 tests pass, ui-check 66/66 (agent run), bench passes except idle memory (environmental, see Open issues). The Qwen task 1 attempt didn't compile; it's kept on branch qwen/m5b-task1-attempt. Next: Task 2 (Quick Look).
 
