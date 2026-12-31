@@ -137,15 +137,19 @@ struct TabColorRulesTests {
         #expect(top("/") == "/")
     }
 
-    @Test func sameRootSameColourAndRulesOverride() {
+    @Test func sameRootSameColourAndPrecedence() {
         // Fixed values: the hash must not change between launches or versions.
         #expect(TabColorRules.paletteColor(for: URL(filePath: "/Users/me/Work")) == .green)
         let folder = URL(filePath: "/Users/me/Work/x")
         let none = TabColorRules()
         #expect(none.color(for: folder, projectRoot: nil, home: home) == .green)
         #expect(none.color(for: folder, projectRoot: folder, home: home) == TabColorRules.paletteColor(for: folder))
-        let rules = TabColorRules(rules: [.init(prefix: "/Users/me/Wo", color: .pink)])
-        #expect(rules.color(for: folder, projectRoot: folder, home: home) == .pink)
+        let rules = TabColorRules(rules: [.init(prefix: "/Users/me/Work/", color: .pink)])
+        #expect(rules.color(for: folder, projectRoot: nil, home: home) == .pink)
+        #expect(rules.color(for: URL(filePath: "/Users/me/Work"), projectRoot: nil, home: home) == .pink)
+        let sibling = URL(filePath: "/Users/me/Workbench")
+        #expect(rules.color(for: sibling, projectRoot: nil, home: home) == TabColorRules.paletteColor(for: sibling))
+        #expect(rules.color(for: folder, projectRoot: folder, home: home) == TabColorRules.paletteColor(for: folder))
         #expect(TabColorChoice.manual(.red).resolved(automatic: .pink) == .red)
         #expect(TabColorChoice.off.resolved(automatic: .pink) == nil)
         #expect(TabColorChoice.automatic.resolved(automatic: .pink) == .pink)

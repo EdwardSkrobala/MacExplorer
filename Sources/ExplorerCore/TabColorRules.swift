@@ -21,9 +21,9 @@ public enum TabColorChoice: Codable, Equatable, Sendable {
     }
 }
 
-/// "Path starts with `prefix` → `color`". Set in Settings from M6.
+/// "Path starts with `prefix` → `color`", by whole path components. Set in Settings from M6.
 public struct TabColorRule: Codable, Equatable, Sendable {
-    /// Of an absolute path, compared as text.
+    /// An absolute path; matches it and what is inside it. Compared as text.
     public var prefix: String
     public var color: TabColor
 
@@ -42,12 +42,19 @@ public struct TabColorRules: Codable, Equatable, Sendable {
         self.rules = rules
     }
 
-    /// A matching rule's colour, else the colour of the root: the project folder if there is one
-    /// (from `projectRoot(of:home:badges:)`), else the top-level folder. By text alone.
+    /// The colour of the project folder if there is one (from `projectRoot(of:home:badges:)`),
+    /// else of a matching rule, else of the top-level folder. By text alone.
     public func color(for folder: URL, projectRoot: URL?, home: URL) -> TabColor {
+        if let projectRoot { return Self.paletteColor(for: projectRoot) }
         let path = folder.lexicalPath
-        if let rule = rules.first(where: { !$0.prefix.isEmpty && path.hasPrefix($0.prefix) }) { return rule.color }
-        return Self.paletteColor(for: projectRoot ?? Self.topLevelFolder(of: folder, home: home))
+        if let rule = rules.first(where: { Self.path(path, isWithin: $0.prefix) }) { return rule.color }
+        return Self.paletteColor(for: Self.topLevelFolder(of: folder, home: home))
+    }
+
+    private static func path(_ path: String, isWithin prefix: String) -> Bool {
+        guard prefix.hasPrefix("/") else { return false }
+        let root = PathParser.lexicallyNormalized(prefix)
+        return root == "/" || path == root || path.hasPrefix(root + "/")
     }
 
     /// The same for the same path on every launch (FNV-1a), unlike `hashValue`.
