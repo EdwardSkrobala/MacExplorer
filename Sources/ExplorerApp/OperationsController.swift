@@ -406,10 +406,12 @@ import ExplorerCore
         redoTitle = redo
     }
 
-    /// Cancels everything and returns once it has all stopped, partial copies cleared away.
-    func stopAll() async {
+    /// Cancels everything and returns once it has all stopped, partial copies cleared away, or
+    /// after `limit`: a volume that has stopped answering must not keep the app from quitting.
+    func stopAll(within limit: Duration = .seconds(3)) async {
         for run in runs { run.cancel() }
-        while !runs.isEmpty {
+        let deadline = ContinuousClock.now + limit
+        while !runs.isEmpty, ContinuousClock.now < deadline {
             try? await Task.sleep(for: .milliseconds(20))
         }
     }
