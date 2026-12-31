@@ -45,7 +45,7 @@ A task is done only when `make test`, `make ui-check` (all PASS) and `make bench
 1. Read `docs/HANDOFF.md`, then the current plan task and the spec items it names. Read files by range; don't load whole large files.
 2. Write the failing test first (`Tests/ExplorerCoreTests`, temp dirs). Then implement, then run `make test`.
 3. Add or adjust a `UITests/scenarios/NN-name.json` for every visible feature. Then run `make ui-check` and `make bench`.
-4. Commit on the milestone branch (`m<N>-<name>`, never directly on `main`), with a message like `feat(app): …` / `fix(core): …`. End it with a trailer naming the model that wrote it, e.g. `Co-Authored-By: Qwen3-Coder (local) <noreply@localhost>` or `Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>`.
+4. Commit on the milestone branch (`m<N>-<name>`, never directly on `main`), with a message like `feat(app): …` / `fix(core): …`. End it with a trailer naming the model that wrote it, e.g. `Co-Authored-By: Qwen4 (local) <noreply@localhost>` or `Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>`.
 5. Update `docs/HANDOFF.md` (done, next, open issues, decisions with their cost if wrong) and commit it.
 6. Milestone end: whole-branch review (a strong model if available) → fixes → all checks green → release (below).
 

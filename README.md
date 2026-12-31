@@ -112,6 +112,12 @@ The full specification is in [`docs/superpowers/specs/2026-12-30-explorer-design
 
 Issues and pull requests are welcome. Please run `make test` (and `make ui-check` for UI changes) before sending a PR.
 
+## Contributors
+
+- **[EdwardSkrobala](https://github.com/EdwardSkrobala)**: idea, product decisions, review.
+- **Claude Code** (Anthropic): design, planning and most of the implementation.
+- **Qwen4** (local model via Cline in VS Code): implementation since milestone 5b.
+
 ## License
 
 [MIT](LICENSE). Use it, change it, share it.
