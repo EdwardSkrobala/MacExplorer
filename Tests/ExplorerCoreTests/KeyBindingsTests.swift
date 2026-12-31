@@ -40,6 +40,7 @@ private let specDefaults: [(KeyChord, Command)] = [
             .goBack, .goForward, .goUp, .openSelection, .editAddress, .refresh, .toggleSidebar, .toggleHiddenFiles,
             .moveToTrash, .deletePermanently, .rename, .newFolder, .newTextDocument, .duplicate, .undo, .redo,
             .compress, .extract, .mergeInto, .copy, .cut, .paste, .pasteMove, .invertSelection, .openTerminal,
+            .keepAwake,
         ])
         #expect(KeyBindings.defaults.chords(for: .newTextDocument) == [])
     }

@@ -8,6 +8,7 @@ final class StatusBarView: NSVisualEffectView {
     private let items = StatusBarView.label("statusItems")
     private let selection = StatusBarView.label("statusSelection")
     private let working = StatusBarView.label("statusWorking")
+    private let awake = StatusBarView.label("statusAwake")
     private let free = StatusBarView.label("statusFree")
     private var folder: URL?
     /// Bumped by every free-space read, so a slow one cannot overwrite a newer one.
@@ -24,11 +25,11 @@ final class StatusBarView: NSVisualEffectView {
 
         let separator = NSBox()
         separator.boxType = .separator
-        for view in [separator, items, selection, working, free] {
+        for view in [separator, items, selection, working, awake, free] {
             view.translatesAutoresizingMaskIntoConstraints = false
             addSubview(view)
         }
-        for label in [items, selection, working, free] {
+        for label in [items, selection, working, awake, free] {
             label.centerYAnchor.constraint(equalTo: centerYAnchor).isActive = true
         }
         NSLayoutConstraint.activate([
@@ -38,7 +39,8 @@ final class StatusBarView: NSVisualEffectView {
             items.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
             selection.leadingAnchor.constraint(equalTo: items.trailingAnchor, constant: 24),
             selection.trailingAnchor.constraint(lessThanOrEqualTo: working.leadingAnchor, constant: -24),
-            working.trailingAnchor.constraint(equalTo: free.leadingAnchor, constant: -24),
+            working.trailingAnchor.constraint(equalTo: awake.leadingAnchor, constant: -12),
+            awake.trailingAnchor.constraint(equalTo: free.leadingAnchor, constant: -24),
             free.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
         ])
     }
@@ -61,6 +63,10 @@ final class StatusBarView: NSVisualEffectView {
 
     func showWorking(_ isWorking: Bool) {
         working.stringValue = isWorking ? "Working\u{2026}" : ""
+    }
+
+    func showAwake(_ isAwake: Bool) {
+        awake.stringValue = isAwake ? "Awake" : ""
     }
 
     /// Nil shows nothing, as for a folder that could not be listed.

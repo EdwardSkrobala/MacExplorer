@@ -29,6 +29,14 @@ import ExplorerCore
         didSet { onBusyChange?(!runs.isEmpty) }
     }
 
+    /// The same, for the app itself, which outlasts the windows.
+    var onRunningChange: ((Bool) -> Void)?
+
+    private func busyChanged(_ isBusy: Bool) {
+        onBusyChange?(isBusy)
+        onRunningChange?(isBusy)
+    }
+
     init(
         playsSounds: Bool, queue: FileOperationQueue = FileOperationQueue(),
         clipboard: PasteboardController = PasteboardController()
@@ -342,7 +350,7 @@ import ExplorerCore
     private func began(_ title: String, in target: OperationsTarget) -> OperationRun {
         undoTitle = nil
         redoTitle = nil
-        onBusyChange?(true)
+        busyChanged(true)
         let run = OperationRun(title: title, window: target.window)
         runs.append(run)
         // Only what takes a while is listed.
@@ -369,7 +377,7 @@ import ExplorerCore
         run.reveal?.cancel()
         panel.remove(run)
         runs.removeAll { $0 === run }
-        onBusyChange?(!runs.isEmpty)
+        busyChanged(!runs.isEmpty)
         let undo = await journal.undoTitle
         let redo = await journal.redoTitle
         guard runs.isEmpty else { return }

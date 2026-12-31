@@ -1,0 +1,30 @@
+{
+  "name": "keep-awake",
+  "env": {"EXPLORER_POWER_RECORD": "$BUILD/keep-awake-record"},
+  "cleanup": ["rm -f \"$BUILD/keep-awake-record\""],
+  "open": "$FIXTURES",
+  "steps": [
+    {"waitFor": "keepAwake"},
+    {"assertValue": {"id": "statusAwake", "equals": ""}},
+    {"click": "keepAwake"},
+    {"assertValue": {"id": "statusAwake", "equals": "Awake"}},
+    {"shell": "test \"$(cat \"$BUILD/keep-awake-record\")\" = PreventUserIdleSystemSleep"},
+    {"screenshot": "keep-awake-on"},
+    {"click": "keepAwake"},
+    {"assertValue": {"id": "statusAwake", "equals": ""}},
+    {"shell": "test -z \"$(cat \"$BUILD/keep-awake-record\")\""},
+    {"rightClick": {"id": "keepAwake"}},
+    {"screenshotScreen": "keep-awake-menu"},
+    {"key": "escape"},
+    {"sleepMs": 800},
+    {"contextMenu": {"id": "keepAwake", "item": ["Keep display on"]}},
+    {"sleepMs": 800},
+    {"contextMenu": {"id": "keepAwake", "item": ["1 h"]}},
+    {"assertValue": {"id": "statusAwake", "equals": "Awake"}},
+    {"shell": "test \"$(cat \"$BUILD/keep-awake-record\")\" = \"$(printf 'PreventUserIdleSystemSleep\\nPreventUserIdleDisplaySleep')\""},
+    {"sleepMs": 800},
+    {"click": "keepAwake"},
+    {"assertValue": {"id": "statusAwake", "equals": ""}},
+    {"shell": "test -z \"$(cat \"$BUILD/keep-awake-record\")\""}
+  ]
+}

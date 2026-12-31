@@ -28,6 +28,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
     private let sizer = SelectionSizer()
     private let volumes = VolumeMonitor()
     private let operations: OperationsController
+    private let keepAwake: KeepAwake
     private let templates: TemplatesMenu?
     private let terminal: TerminalLauncher
     private var isShowingAlert = false
@@ -40,13 +41,15 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
 
     /// Starts in `open`, or else where the last run left off, or else at home.
     init(
-        open: URL?, persists: Bool, operations: OperationsController, saver: WindowStateSaver? = nil,
+        open: URL?, persists: Bool, operations: OperationsController, keepAwake: KeepAwake,
+        saver: WindowStateSaver? = nil,
         templates: TemplatesMenu? = nil, terminal: TerminalLauncher = TerminalLauncher()
     ) {
         self.templates = templates
         self.terminal = terminal
         self.saver = saver
         self.operations = operations
+        self.keepAwake = keepAwake
         let saved = saver?.load()
         var history = saved?.history ?? NavigationHistory(start: open ?? .homeDirectory)
         if let open { history.visit(open) }
@@ -256,6 +259,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
             .pasteMove: { [weak self] in self?.withTarget { self?.operations.paste($0, move: true) } },
             .invertSelection: { [weak self] in self?.fileTable.invertSelection() },
             .openTerminal: { [weak self] in self?.openTerminalHere() },
+            .keepAwake: { [weak self] in self?.keepAwake.toggle() },
         ]
         dispatcher.isAvailable = { [weak self] in self?.isAvailable($0) ?? false }
         dispatcher.worksWhileTyping = { [weak self] command in
@@ -275,6 +279,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         }
     }
 
+    private func showKeepAwake() {
+        navBar.update(keepAwake)
+        statusBar.showAwake(keepAwake.isOn)
+    }
+
     // MARK: - File operations
 
     private var target: OperationsTarget? {
@@ -286,6 +295,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
     }
 
     private func setUpFileOperations() {
+        // The app's, not the window's: a new window shows it as it stands.
+        keepAwake.onChange = { [weak self] in self?.showKeepAwake() }
+        showKeepAwake()
         operations.onBusyChange = { [weak statusBar] in statusBar?.showWorking($0) }
         fileTable.onRename = { [weak self] url, typed in
             self?.withTarget { self?.operations.applyRename($0, of: url, to: typed) }
