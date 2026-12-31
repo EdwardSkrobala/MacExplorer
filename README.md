@@ -1,0 +1,97 @@
+<p align="center"><img src="docs/images/icon.png" width="128" alt="MacExplorer icon"></p>
+
+<h1 align="center">MacExplorer</h1>
+
+<p align="center"><b>The Windows Explorer way of working, made native for macOS.</b><br>
+A fast, lightweight file manager with Explorer's layout and keyboard habits and Finder's look.</p>
+
+![MacExplorer showing the System Applications folder](docs/images/screenshot.png)
+
+## Why
+
+I've used a MacBook for three years and still miss File Explorer every day: the Up button, the clickable path bar, a plain details table, Delete that actually deletes, F2 to rename, a status bar that tells you what's selected. MacExplorer brings the best of how Explorer *behaves* to the Mac, and keeps everything that makes the Mac look and feel native. It's for anyone who came from Windows and finds Finder a little foreign.
+
+It's free and open source (MIT). It's meant to grow: features get added on demand, and the roadmap includes user-defined toolbar commands so you can plug your own scripts and tools in.
+
+The whole project is built with [Claude Code](https://claude.com/claude-code): design, plans, code, tests and reviews. The design documents in [`docs/`](docs/) show how it was specified and decided, step by step.
+
+## Features (v0.2)
+
+- **Explorer layout:** Back, Forward, **Up** and Recent locations; an address bar with clickable path segments (each with a subfolder menu) that turns into an editable path with ⌘L / Alt+D.
+- **Details table only:** Name, Date Modified, Kind, Size, plus optional Date Created, Date Added and Extension. Sort by any column, keep folders on top, reorder and resize columns. Rows match Finder's spacing and use real file icons.
+- **Sidebar you can hide** (⌃⌘S): Favorites, iCloud Drive, drives with eject. Pin your own folders by dragging, reorder or remove them.
+- **Status bar:** item count, selection count and size (folders are sized in the background), free space on the drive.
+- **Hidden files** toggle (⌘⇧.), shown dimmed like Finder.
+- **Live updates:** the table refreshes as files change, keeping your selection and scroll position.
+- **Picks up where you left off:** folder, Back/Forward history, selection and scroll are restored after relaunch.
+- **Fast and small:** launches in about 0.2 s, draws a 10,000-item folder in about 0.1 s, about 45 MB of memory, 1.7 MB app. Pure AppKit, no dependencies.
+
+### Keyboard (Windows-style defaults)
+
+| Action | Key |
+|---|---|
+| Open | Enter |
+| Up one folder | ⌘↑ / Alt+↑ |
+| Back / Forward | Alt+← / Alt+→ or ⌘[ / ⌘] |
+| Edit the path | ⌘L / Alt+D |
+| Refresh | F5 / ⌘R |
+| Toggle sidebar | ⌃⌘S |
+| Show hidden files | ⌘⇧. |
+
+## Install
+
+**Homebrew**
+
+```
+brew install --cask edwardskrobala/tap/macexplorer
+```
+
+If Homebrew says the tap is untrusted, run `brew trust edwardskrobala/tap` first.
+
+**Manual:** download `MacExplorer-<version>-arm64.zip` from [Releases](https://github.com/EdwardSkrobala/MacExplorer/releases), unzip it and move `MacExplorer.app` to Applications.
+
+**First launch:** the app is not notarized by Apple, so macOS blocks it the first time. Either run once:
+
+```
+xattr -dr com.apple.quarantine /Applications/MacExplorer.app
+```
+
+or open it, then go to System Settings → Privacy & Security and click **Open Anyway**.
+
+Requires macOS 26 or later on Apple Silicon.
+
+## Build from source
+
+Only Apple's Command Line Tools are needed (Swift 6.3); Xcode is optional.
+
+```
+git clone https://github.com/EdwardSkrobala/MacExplorer.git
+cd MacExplorer
+make app      # builds build/MacExplorer.app (ad-hoc signed)
+make run      # builds and launches
+make install  # copies it to ~/Applications
+make test     # unit tests (use this rather than plain `swift test`)
+```
+
+`make ui-check` drives the running app through accessibility scenarios and `make bench` checks the speed and memory budgets. Both need Accessibility (and for screenshots, Screen Recording) permission for your terminal.
+
+## Roadmap
+
+- **File operations (in progress):** copy, move, Trash with ⌫, permanent delete, rename and batch rename, new folder and new text document, templates, Duplicate, Merge Into, zip and 7z, full undo/redo, progress and conflict dialogs.
+- **Clipboard and drag & drop** with Finder in both directions, right-click menu, Open Terminal Here, project-folder badges (Git, Docker, Terraform…), per-folder views.
+- **Tabs** (Explorer-style, with colours by location, pinning and reopen), **dual pane** (Total Commander style), Quick Look, Get Info with permissions, extended attributes, tags and file hashes, search with wildcards.
+- **Settings** for every key binding, a customizable toolbar with your own commands and scripts, keep-awake button, split/join large files, "which process is using this file".
+
+The full specification is in [`docs/superpowers/specs/2026-12-30-explorer-design.md`](docs/superpowers/specs/2026-12-30-explorer-design.md).
+
+## Contributing
+
+Issues and pull requests are welcome. Please run `make test` (and `make ui-check` for UI changes) before sending a PR.
+
+## License
+
+[MIT](LICENSE). Use it, change it, share it.
+
+---
+
+MacExplorer is an independent project. It is not affiliated with, endorsed by or sponsored by Microsoft or Apple. Windows and File Explorer are trademarks of Microsoft Corporation; macOS and Finder are trademarks of Apple Inc.
