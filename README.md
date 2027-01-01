@@ -5,7 +5,7 @@
 <p align="center"><b>The Windows Explorer way of working, made native for macOS.</b><br>
 A fast, lightweight file manager with Explorer's layout and keyboard habits and Finder's look.</p>
 
-![MacExplorer showing the System Applications folder](docs/images/screenshot.png)
+![MacExplorer in light mode: two tabs, a sidebar, and a details table with colour tags and project badges](docs/images/main-light.png)
 
 ## Why
 
@@ -17,28 +17,67 @@ The whole project is built with [Claude Code](https://claude.com/claude-code): d
 
 ## Features (v0.7)
 
-- **Explorer layout:** Back, Forward, **Up** and Recent locations; an address bar with clickable path segments (each with a subfolder menu) that turns into an editable path with ⌘L / Alt+D.
-- **Details table only:** Name, Date Modified, Kind, Size, plus optional Date Created, Date Added and Extension. Sort by any column, keep folders on top, reorder and resize columns. Rows match Finder's spacing and use real file icons.
+Light and dark follow your Mac:
+
+| Light | Dark |
+|---|---|
+| ![The demo folder in light mode](docs/images/main-light.png) | ![The demo folder in dark mode](docs/images/main-dark.png) |
+
+### Layout and navigation
+
+- **Explorer layout:** Back, Forward, **Up** and Recent locations.
+- **Address bar** with clickable path segments (each with a subfolder menu) that turns into an editable path with ⌘L / Alt+D.
 - **Sidebar you can hide** (⌃⌘S): Favorites, iCloud Drive, drives with eject. Pin your own folders by dragging, reorder or remove them.
 - **Status bar:** item count, selection count and size (folders are sized in the background), free space on the drive.
+
+### Table and views
+
+- **Details table only:** Name, Date Modified, Kind, Size, plus optional Date Created, Date Added and Extension. Rows match Finder's spacing and use real file icons.
+- **Sorting and columns:** sort by any column, keep folders on top, reorder and resize columns.
+- **Views that remember:** each folder keeps its own sort and columns (View ▸ Apply This View to All Folders / Reset); Back and Forward return to the exact scroll position and selection.
 - **Hidden files** toggle (⌘⇧.), shown dimmed like Finder.
 - **Live updates:** the table refreshes as files change, keeping your selection and scroll position.
-- **Picks up where you left off:** folder, Back/Forward history, selection and scroll are restored after relaunch.
-- **File operations:** move to Trash with ⌫, Delete Permanently (with confirmation), rename inline (F2), batch rename (prefix + number or date, replace text, add text, live preview), New folder, File ▸ New from templates (Text Document, Markdown, RTF, your own), Duplicate, Merge Into, Compress and Extract (zip and 7z). Copying or moving a folder onto a same-named one merges them, Explorer style.
-- **Works with Finder both ways:** copy in Finder and paste here (and back), ⌘X / ⌘V to move, ⌥⌘V to paste-move; drag files between MacExplorer and Finder, the Desktop or the Dock (same drive moves, another drive copies; ⌥ copies, ⌘ moves); drop onto folder rows, sidebar folders or address-bar segments; spring-loaded folders.
-- **Right-click menus:** Open, Open With, Open Terminal Here, Cut/Copy/Paste, Rename, Duplicate, Compress/Extract, Merge Into, Add to Favorites, Copy Path, Share, Services, New, Sort By. Invert Selection with ⌃⌘I.
-- **Tabs and windows:** Explorer-style tabs (⌘T, ⌘W, ⌃Tab, ⌘1–9; middle-click or ⌘-click a folder to open it in a new tab); drag to reorder or out into a new window; Duplicate, Pin and Colour from the tab menu, with automatic colours by project or top-level folder; ⌘N new window, ⌥Enter opens a folder in a new window; ⌘⇧T reopens closed tabs and windows; every window and tab is restored after relaunch.
+
+### Tabs, windows and dual pane
+
+![Dual pane: the demo folder on the left, its Photos folder on the right](docs/images/dual-pane.png)
+
+- **Explorer-style tabs:** ⌘T, ⌘W, ⌃Tab, ⌘1–9; middle-click or ⌘-click a folder to open it in a new tab.
+- **Arrange them:** drag to reorder or out into a new window; Duplicate, Pin and Colour from the tab menu, with automatic colours by project or top-level folder.
+- **Windows:** ⌘N new window, ⌥Enter opens a folder in a new window; ⌘⇧T reopens closed tabs and windows.
 - **Dual pane** (Total Commander style): View ▸ Split Vertically / Horizontally gives the tab two independent browsers; F6 switches panes; Copy / Move to Other Pane; drag between panes; the split is remembered per tab.
-- **Quick Look:** Space previews the selected file; ↑/↓ move through items while it's open; Space or Esc closes it.
-- **Views that remember:** each folder keeps its own sort and columns (View ▸ Apply This View to All Folders / Reset); Back and Forward return to the exact scroll position and selection.
-- **Folder sizes:** View ▸ Calculate All Sizes fills in folder sizes in the background, so folders sort by size too.
-- **Project badges:** folders holding a Git, Docker, Terraform, Node, Swift, Rust, Go, Python, Java or Ruby project get a small badge and say so in the Kind column.
-- **Finder colour tags:** coloured dots after names, an optional Tags column, and Tags in the right-click menu — the same tags as Finder, undoable.
-- **Item check boxes** (View menu) and a **keep-awake button** (cup icon: indefinitely, 15 min … 4 h, or until file operations finish; optional "Keep display on").
+- **Picks up where you left off:** every window and tab, with its folder, Back/Forward history, selection and scroll, is restored after relaunch.
+
+### File operations and undo
+
+![The Rename 4 items sheet with a live preview of the new names](docs/images/batch-rename.png)
+
+- **Everyday operations:** move to Trash with ⌫, Delete Permanently (with confirmation), rename inline (F2), New folder, Duplicate, File ▸ New from templates (Text Document, Markdown, RTF, your own).
+- **Batch rename:** prefix + number or date, replace text, add text, with a live preview.
+- **Archives and merging:** Compress and Extract (zip and 7z), Merge Into. Copying or moving a folder onto a same-named one merges them, Explorer style.
 - **Undo everything:** ⌘Z / ⇧⌘Z for every operation; undo never deletes, it uses the Trash.
 - **Safe by design:** Replace sends the old item to the Trash; ⌫ only acts on a selection you made; system folders, your home folder and its standard folders are refused; archives can't write outside their folder.
 - **Progress and conflicts:** a progress window with Cancel for long operations, Replace / Skip / Keep Both with "do this for all", Skip / Retry / Cancel on errors.
-- **Fast and small:** launches in about 0.2 s, draws a 10,000-item folder in about 0.1 s, small memory footprint, 4 MB app. Pure AppKit, no dependencies.
+
+### Works with Finder
+
+![The right-click menu on a file](docs/images/context-menu.png)
+
+- **Clipboard both ways:** copy in Finder and paste here (and back), ⌘X / ⌘V to move, ⌥⌘V to paste-move.
+- **Drag and drop:** between MacExplorer and Finder, the Desktop or the Dock (same drive moves, another drive copies; ⌥ copies, ⌘ moves); drop onto folder rows, sidebar folders or address-bar segments; spring-loaded folders.
+- **Right-click menus:** Open, Open With, Open Terminal Here, Cut/Copy/Paste, Rename, Duplicate, Compress/Extract, Merge Into, Add to Favorites, Copy Path, Share, Services, New, Sort By. Invert Selection with ⌃⌘I.
+- **Finder colour tags:** coloured dots after names, an optional Tags column, and Tags in the right-click menu. They are the same tags as Finder's, and changes are undoable.
+
+### Extras
+
+![Quick Look previewing an image](docs/images/quick-look.png)
+
+- **Quick Look:** Space previews the selected file; ↑/↓ move through items while it's open; Space or Esc closes it.
+- **Folder sizes:** View ▸ Calculate All Sizes fills in folder sizes in the background, so folders sort by size too.
+- **Project badges:** folders holding a Git, Docker, Terraform, Node, Swift, Rust, Go, Python, Java or Ruby project get a small badge and say so in the Kind column.
+- **Item check boxes** (View menu).
+- **Keep-awake button** (cup icon: indefinitely, 15 min … 4 h, or until file operations finish; optional "Keep display on").
+- **Fast and small:** launches in about 0.2 s, draws a 10,000-item folder in about 0.1 s, 4 MB app. Pure AppKit, no dependencies.
 
 ### Keyboard (Windows-style defaults)
 
@@ -119,7 +158,7 @@ Issues and pull requests are welcome. Please run `make test` (and `make ui-check
 
 - **[EdwardSkrobala](https://github.com/EdwardSkrobala)**: idea, product decisions, review.
 - **Claude Code** (Anthropic): design, planning and most of the implementation.
-- **Qwen4** (local model via Cline in VS Code): implementation since milestone 5b.
+- **Qwen4 35B** (local model via Cline in VS Code): implementation since milestone 5b.
 
 ## License
 

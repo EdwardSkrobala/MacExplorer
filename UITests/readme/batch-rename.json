@@ -1,0 +1,63 @@
+{
+  "name": "readme-batch-rename",
+  "env": {
+    "EXPLORER_APPEARANCE": "light"
+  },
+  "open": "/private/tmp/MacExplorer Demo/Photos",
+  "steps": [
+    {
+      "assertRowCount": {
+        "id": "fileTable",
+        "equals": 4
+      }
+    },
+    {
+      "clickRow": {
+        "id": "fileTable",
+        "title": "IMG_0421.jpg"
+      }
+    },
+    {
+      "key": "down",
+      "mods": [
+        "shift"
+      ]
+    },
+    {
+      "key": "down",
+      "mods": [
+        "shift"
+      ]
+    },
+    {
+      "key": "down",
+      "mods": [
+        "shift"
+      ]
+    },
+    {
+      "key": "f2"
+    },
+    {
+      "assertFocused": "batchRenameText"
+    },
+    {
+      "type": "Coast trip"
+    },
+    {
+      "assertRowCount": {
+        "id": "batchRenamePreview",
+        "equals": 4
+      }
+    },
+    {
+      "sleepMs": 800
+    },
+    {
+      "screenshot": "readme-batch-rename"
+    },
+    {
+      "key": "escape"
+    }
+  ]
+}

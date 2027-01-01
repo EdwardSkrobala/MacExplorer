@@ -24,7 +24,7 @@ You are continuing development of MacExplorer, a Windows 11 Explorer–style fil
    - make bench
    All must pass. If one fails twice for the same reason, stop and report: the error, what you tried, and your best guess.
 7. Commit on the milestone branch (never on main) with a trailer:
-   Co-Authored-By: Qwen4 (local) <noreply@localhost>
+   Co-Authored-By: Qwen4 35B (local) <noreply@localhost>
 8. Update docs/HANDOFF.md: the task status, decisions you made (and what each costs if wrong), open issues, a new top line in "Log". Commit it.
 9. Report to me: what changed, test/ui-check/bench results, decisions, and the next task. Then wait for me before starting the next task.
 

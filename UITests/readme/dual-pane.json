@@ -1,0 +1,57 @@
+{
+  "name": "readme-dual-pane",
+  "env": {
+    "EXPLORER_APPEARANCE": "light"
+  },
+  "open": "/private/tmp/MacExplorer Demo",
+  "steps": [
+    {
+      "assertRowCount": {
+        "id": "fileTable",
+        "equals": 12
+      }
+    },
+    {
+      "menuBar": [
+        "View",
+        "Split Vertically"
+      ]
+    },
+    {
+      "assertRowCount": {
+        "id": "otherTable",
+        "equals": 12
+      }
+    },
+    {
+      "key": "f6"
+    },
+    {
+      "clickRow": {
+        "id": "fileTable",
+        "title": "Photos"
+      }
+    },
+    {
+      "key": "return"
+    },
+    {
+      "assertRowCount": {
+        "id": "fileTable",
+        "equals": 4
+      }
+    },
+    {
+      "clickRow": {
+        "id": "fileTable",
+        "title": "IMG_0422.jpg"
+      }
+    },
+    {
+      "sleepMs": 1500
+    },
+    {
+      "screenshot": "readme-dual-pane"
+    }
+  ]
+}

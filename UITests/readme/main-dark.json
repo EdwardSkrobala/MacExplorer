@@ -1,0 +1,36 @@
+{
+  "name": "readme-main-dark",
+  "env": {
+    "EXPLORER_APPEARANCE": "dark"
+  },
+  "open": "/private/tmp/MacExplorer Demo",
+  "steps": [
+    {
+      "assertRowCount": {
+        "id": "fileTable",
+        "equals": 12
+      }
+    },
+    {
+      "middleClick": "website"
+    },
+    {
+      "assertValue": {
+        "id": "tab1",
+        "contains": "website"
+      }
+    },
+    {
+      "clickRow": {
+        "id": "fileTable",
+        "title": "Roadmap.md"
+      }
+    },
+    {
+      "sleepMs": 1500
+    },
+    {
+      "screenshot": "readme-main-dark"
+    }
+  ]
+}

@@ -1,0 +1,30 @@
+{
+  "name": "readme-context-menu",
+  "env": {
+    "EXPLORER_APPEARANCE": "light"
+  },
+  "open": "/private/tmp/MacExplorer Demo",
+  "steps": [
+    {
+      "assertRowCount": {
+        "id": "fileTable",
+        "equals": 12
+      }
+    },
+    {
+      "rightClick": {
+        "id": "fileTable",
+        "row": "Meeting notes.txt"
+      }
+    },
+    {
+      "sleepMs": 800
+    },
+    {
+      "shell": "swift scripts/readme-windows.swift \"$(pgrep -P $PPID -x Explorer)\" build/screens/readme-context-menu.png"
+    },
+    {
+      "key": "escape"
+    }
+  ]
+}
