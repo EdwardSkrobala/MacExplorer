@@ -8,7 +8,7 @@ Rules for every step (on top of `AGENTS.md`):
 - Tests create files only in a fresh temp folder (`FileManager.default.temporaryDirectory` + UUID) and remove it at the end. Never touch any other path.
 - Use Swift Testing (`import Testing`, `@Test`, `#expect`), like the existing files in `Tests/ExplorerCoreTests/`.
 - Paste the `✔ Test run with N tests` lines in your report. The count must go **up** from the previous step. It's 373 at the start of step 1.
-- Commit only the files you touched, by path. End the message with `Co-Authored-By: Qwen4 (local) <noreply@localhost>`.
+- Commit only the files you touched, by path. End the message with `Co-Authored-By: Qwen4 35B (local) <noreply@localhost>`.
 
 ---
 
