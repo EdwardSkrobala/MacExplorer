@@ -40,6 +40,10 @@ fixtures:
 ui-check: app fixtures
 	./scripts/ui-check.sh
 
+# Retakes docs/images/ from a made-up demo folder in /private/tmp.
+readme-shots: app
+	./scripts/readme-shots.sh
+
 bench: app fixtures
 	./scripts/bench.sh
 
@@ -47,4 +51,4 @@ clean:
 	[ ! -d build/fixtures/Locked ] || chmod 755 build/fixtures/Locked
 	rm -rf build .build
 
-.PHONY: test app run install icon fixtures ui-check bench clean
+.PHONY: test app run install icon fixtures ui-check readme-shots bench clean

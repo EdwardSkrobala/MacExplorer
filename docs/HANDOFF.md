@@ -50,6 +50,8 @@ From the M5b Tasks 1–3 gate review, unchanged (M3, M4 and the undo-test bullet
 
 ## Log
 
+- 2027-01-01 — README: features grouped by area, new screenshots of a made-up folder (`make readme-shots`; pictures are taken by window id, never by screen region, which once caught another app). Seen while capturing: with dual pane, hiding the sidebar left a thin vertical line across the left pane where the sidebar edge was (not fixed, worth checking by hand).
+
 - 2026-12-31 — Task 3 step 4 (setXattr/removeXattr with undo) done by Cline (492244d); Task 3 ticked in the plan. `FileOperation.setXattr(URL, name:, value:)` / `removeXattr(URL, name:)` + `UndoStep.restoreXattr(URL, name:, previous: Data?)` appended (never reordered); engine copies the setTags/restoreTags paths incl. the dev+inode identity check — `restoreXattr` takes the strict branch, so undo refuses a swapped file (see decision above); `ExtendedAttributes.write`/`remove` (internal, XATTR_NOFOLLOW) are the only writers; title "Extended Attribute". 5 tests (set→undo absent & "old", remove→undo, redo, swapped-file refusal). Gate: make test 394+6 pass; bench 6/7 (idle memory environmental); ui-check skipped (core-only). Next: Task 4 (Get Info panel) — first UI task, needs ui-check.
 
 - 2026-12-31 — Task 3 step 3 (PermissionInfo read-only) done by Cline (b3fae06): `Sources/ExplorerCore/PermissionInfo.swift` + 5 tests (0o644 rows/strings, 0o600 everyone none, 0o755 folder, direct-init 0o4755 → "rwsr-xr-x"/"4755", owner == NSUserName()). `mode` keeps the special bits (st_mode & 0o7777 is 12 bits), so `octal` is just `String(mode, radix: 8)`. Gate: make test 389+6 pass; bench 6/7 (idle memory environmental); ui-check skipped per the brief. Next: step 4, setXattr/removeXattr with undo.
